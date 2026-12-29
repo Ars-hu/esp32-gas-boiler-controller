@@ -12,9 +12,9 @@ ESP32 gas boiler controller with pumps, thermostat hysteresis, DS18B20 temperatu
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)
 ![ESP32](https://img.shields.io/badge/ESP32-Arduino-E7352C?style=flat-square&logo=espressif&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose-3DDC84?style=flat-square&logo=android&logoColor=white)
-![Release](https://img.shields.io/badge/Release-v1.0.0-a8c7fa?style=flat-square)
+![Release](https://img.shields.io/badge/Release-v1.1.0-a8c7fa?style=flat-square)
 
-[📥 Скачать Android APK (v1.0.0)](https://github.com/Ars-hu/esp32-gas-boiler-controller/releases/tag/v1.0.0) · [🚀 Быстрый запуск](#-быстрый-запуск-в-docker) · [📡 API](#-http-api) · [🔌 Библиотеки ESP32](#-библиотеки-для-прошивки-esp32)
+[📥 Скачать Android APK (v1.1.0)](https://github.com/Ars-hu/esp32-gas-boiler-controller/releases/tag/v1.1.0) · [🚀 Быстрый запуск](#-быстрый-запуск-в-docker) · [📡 API](#-http-api) · [🔌 Библиотеки ESP32](#-библиотеки-для-прошивки-esp32)
 
 </div>
 
@@ -32,16 +32,25 @@ ESP32 gas boiler controller with pumps, thermostat hysteresis, DS18B20 temperatu
 
 <table>
   <tr>
-    <td align="center" width="50%">
-      <img src="docs/android-app.jpg" alt="Android-приложение — Газовый котёл ESP32" width="280" />
-      <br /><sub><b>Android-приложение</b> — Kotlin + Compose, прицел замера, кликабельная легенда, HD-зум</sub>
+    <td align="center" width="33%">
+      <img src="docs/android-home.jpg" alt="Android — Главная" width="230" />
+      <br /><sub><b>Главная</b> — KPI и управление сразу без прокрутки</sub>
     </td>
-    <td align="center" width="50%">
-      <img src="docs/widget.png" alt="Виджет 4×2 — Газовый котёл ESP32" width="380" />
-      <br /><sub><b>Виджет 4×2</b> — живой график за 6 ч, дельта, гистерезис и статус ESP32</sub>
+    <td align="center" width="33%">
+      <img src="docs/android-chart.jpg" alt="Android — График" width="230" />
+      <br /><sub><b>График</b> — HD-зум, прицел и строка замера снизу</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/android-stats.jpg" alt="Android — Сводка" width="230" />
+      <br /><sub><b>Сводка</b> — часы, пуски, газ, ₽ и месяц по дням</sub>
     </td>
   </tr>
 </table>
+
+<br />
+
+<img src="docs/widget.png" alt="Виджет 4×2 — Газовый котёл ESP32" width="380" />
+<br /><sub><b>Виджет 4×2</b> — живой график за 6 ч, дельта, расход за сегодня (~₽), гистерезис и статус ESP32</sub>
 
 </div>
 
@@ -89,8 +98,10 @@ flowchart LR
 - **Публичный доступ к мониторингу** (без входа): температура, состояние котла, бейдж причины/режима, индикация онлайна/оффлайна ESP32, выровненный список приоритетов.
 - **Равномерный график температуры (`Chart.js`)**:
   - режимы `6ч`, `24ч`, `3д` и выбор любой даты строго **`00:00 – 23:59`** по локальному времени;
+  - **зум колёсиком мыши** (с debounce-догрузкой **`HD`** до шага `5 с`), перетаскивание мышью и сброс двойным кликом;
   - реальные красные зоны потери связи (`Нет связи`), зелёные зоны нагрева (`Нагрев`), плавное усреднение бакетов, промежуточные чёрточки на осях `X`/`Y`, двухстрочные подписи дат на `3д`;
   - кликабельная легенда для скрытия/показа любого слоя.
+- **Сводка работы**: режимы `24ч` / `День` / `7д` / `Месяц`, наработка, пуски, оценка расхода газа (`м³`) и стоимости (`₽`) с редактируемыми `м³/ч` и `₽/м³`, месячный столбчатый график с `‹ Месяц ›`, переключением `Часы` / `Пуски` / `₽` и фиксированной строкой данных под полосами.
 - **Авторизованное управление**: анимированный переключатель `Авто` / `Вкл` / `Выкл`, кастомные степперы `±0.5 °C`, M3-тумблеры почасового прогрева и Telegram-уведомлений, **автосохранение без лишней кнопки**.
 - **Журнал действий**: в лог попадают только команды, реально подтверждённые контроллером при синхронизации.
 - **Шрифт `Onest`**, адаптивная мобильная вёрстка и векторная иконка `favicon.svg`.
@@ -108,13 +119,15 @@ flowchart LR
 
 ### 📱 Android-приложение (`android/`)
 - Нативный **Kotlin + Jetpack Compose** (Material 3 Expressive, не WebView), минимальный Android `8.0` (`minSdk 26`, `targetSdk 35`).
+- **3 вкладки в плавающей капсульной панели**: **Главная** (KPI + управление), **График** (полноэкранный график), **Сводка** (статистика и месячные полосы) с spring-анимациями и иконками `LocalFireDepartment`, `AreaChart`, `Leaderboard`.
 - **Постоянное уведомление** в шторке (опрос каждые 15 с) + высокоприоритетные алерты + автозапуск после перезагрузки телефона.
 - **Продвинутый график**:
   - pinch-to-zoom двумя пальцами с **динамической `HD`-догрузкой** точек (вплоть до шага **5 сек**);
   - вертикальная сетка по ровному локальному времени, промежуточные чёрточки на осях, кликабельная легенда (`Температура` / `Нагрев` / `Нет связи`);
-  - фиксированная панель замера над графиком с кнопками `‹` / `›` / `×`, удержанием (`320 мс`) с вибрацией и режимом `Замер`.
+  - фиксированная панель замера **под графиком** с кнопками `‹` / `›` / `×`, удержанием (`320 мс`) с вибрацией и режимом `Замер`.
+- **Сводка работы**: `24ч` / `День` / `7д` / `Месяц`, наработка, пуски, газ (`м³`), стоимость (`₽`), месячный график (`‹ Месяц ›`, `Часы` / `Пуски` / `₽`), мгновенный локальный скраб пальцем с виброоткликом, кнопки `‹` / `›` и переход `График →`.
 - **Настройки**: смена URL сервера + ползунок **масштаба интерфейса (`75%–130%`)** с живым предпросмотром (как яркость в Xiaomi).
-- **Виджет `4×2`** в стиле Google Finance: живой плавный график за 6 часов, крупная температура, дельта, статус котла и ESP32.
+- **Виджет `4×2`** в стиле Google Finance: живой плавный график за 6 часов, крупная температура, дельта, расход за сегодня (`~₽`), статус котла и ESP32.
 
 ### Summary (EN)
 Self-hosted **ESP32 heating controller** for remote gas boiler control and telemetry:
@@ -133,9 +146,10 @@ Self-hosted **ESP32 heating controller** for remote gas boiler control and telem
 | `POST` | `/api/esp/sync` | `X-ESP-Token` | Приём телеметрии от ESP32 и отдача актуальных настроек |
 | `GET` | `/api/status` | публичный | Текущее состояние, температура, онлайн-статус, настройки |
 | `GET` | `/api/telemetry` | публичный | История для графика (`?hours=`, `?date=&tz=`, `?start=&end=`, `&uniform=1`) |
+| `GET` | `/api/stats` | публичный | Сводка наработки, пусков, газа и стоимости (`?tz=&date=&month=YYYY-MM`) |
 | `POST` | `/api/auth/login` | — | JSON-авторизация (используется Android-приложением) |
 | `POST` | `/api/auth/logout` | session | Выход |
-| `POST` | `/api/control` | session | Изменение `manual_override`, `temp_min`, `temp_max`, `hourly_enabled`, `alerts_enabled` |
+| `POST` | `/api/control` | session | Изменение `manual_override`, `temp_min`, `temp_max`, `hourly_enabled`, `alerts_enabled`, `gas_m3_per_hour`, `gas_tariff` |
 
 ---
 

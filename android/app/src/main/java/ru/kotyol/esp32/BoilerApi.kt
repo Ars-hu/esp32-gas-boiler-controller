@@ -39,6 +39,35 @@ data class TelemetryPoint(
     val offline: Boolean = false
 )
 
+data class PeriodStats(
+    val label: String,
+    val burnHours: Double,
+    val observedHours: Double,
+    val dutyPct: Double,
+    val starts: Int,
+    val avgTemp: Double?,
+    val minTemp: Double?,
+    val maxTemp: Double?,
+    val gasM3: Double,
+    val costRub: Double,
+    val date: String? = null,
+    val day: Int = 0
+)
+
+data class BoilerStats(
+    val gasM3PerHour: Double,
+    val gasTariff: Double,
+    val selectedDate: String,
+    val selectedMonth: String,
+    val monthLabel: String,
+    val canNextMonth: Boolean,
+    val last24h: PeriodStats,
+    val day: PeriodStats,
+    val week: PeriodStats,
+    val month: PeriodStats,
+    val daily: List<PeriodStats>
+)
+
 object AppPrefs {
     private const val PREF_NAME = "kotyol_prefs"
     private const val KEY_URL = "server_url"
@@ -185,12 +214,53 @@ class BoilerApi(private val ctx: Context) {
         cookieStore.clear()
     }
 
+    private fun parsePeriodStats(j: JSONObject): PeriodStats = PeriodStats(
+        label = j.optString("label", ""),
+        burnHours = j.optDouble("burn_hours", 0.0),
+        observedHours = j.optDouble("observed_hours", 0.0),
+        dutyPct = j.optDouble("duty_pct", 0.0),
+        starts = j.optInt("starts", 0),
+        avgTemp = if (j.isNull("avg_temp")) null else j.optDouble("avg_temp"),
+        minTemp = if (j.isNull("min_temp")) null else j.optDouble("min_temp"),
+        maxTemp = if (j.isNull("max_temp")) null else j.optDouble("max_temp"),
+        gasM3 = j.optDouble("gas_m3", 0.0),
+        costRub = j.optDouble("cost_rub", 0.0),
+        date = if (j.has("date") && !j.isNull("date")) j.optString("date") else null,
+        day = j.optInt("day", 0)
+    )
+
+    suspend fun fetchStats(dateStr: String? = null, monthStr: String? = null): BoilerStats = withContext(Dispatchers.IO) {
+        val tzMin = java.time.ZoneId.systemDefault().rules.getOffset(java.time.Instant.now()).totalSeconds / 60
+        val datePart = if (dateStr != null) "&date=$dateStr" else ""
+        val monthPart = if (monthStr != null) "&month=$monthStr" else ""
+        val req = Request.Builder().url("${baseUrl()}/api/stats?tz=$tzMin$datePart$monthPart").get().build()
+        client.newCall(req).execute().use { resp ->
+            val j = JSONObject(resp.body?.string() ?: error("Empty response"))
+            val dailyArr = j.optJSONArray("daily") ?: JSONArray()
+            BoilerStats(
+                gasM3PerHour = j.optDouble("gas_m3_per_hour", 1.8),
+                gasTariff = j.optDouble("gas_tariff", 7.5),
+                selectedDate = j.optString("selected_date", ""),
+                selectedMonth = j.optString("selected_month", ""),
+                monthLabel = j.optString("month_label", ""),
+                canNextMonth = j.optBoolean("can_next_month", false),
+                last24h = parsePeriodStats(j.getJSONObject("last_24h")),
+                day = parsePeriodStats(j.getJSONObject("day")),
+                week = parsePeriodStats(j.getJSONObject("week")),
+                month = parsePeriodStats(j.getJSONObject("month")),
+                daily = List(dailyArr.length()) { i -> parsePeriodStats(dailyArr.getJSONObject(i)) }
+            )
+        }
+    }
+
     suspend fun sendControl(
         manualOverride: String? = null,
         tempMin: Double? = null,
         tempMax: Double? = null,
         hourlyEnabled: Boolean? = null,
-        alertsEnabled: Boolean? = null
+        alertsEnabled: Boolean? = null,
+        gasM3PerHour: Double? = null,
+        gasTariff: Double? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val j = JSONObject()
         manualOverride?.let { j.put("manual_override", it) }
@@ -198,6 +268,8 @@ class BoilerApi(private val ctx: Context) {
         tempMax?.let { j.put("temp_max", it) }
         hourlyEnabled?.let { j.put("hourly_enabled", it) }
         alertsEnabled?.let { j.put("alerts_enabled", it) }
+        gasM3PerHour?.let { j.put("gas_m3_per_hour", it) }
+        gasTariff?.let { j.put("gas_tariff", it) }
 
         val req = Request.Builder()
             .url("${baseUrl()}/api/control")

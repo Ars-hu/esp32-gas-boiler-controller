@@ -75,13 +75,19 @@ class BoilerMonitorService : Service() {
     private fun startPolling() {
         pollJob?.cancel()
         pollJob = scope.launch {
+            var tick = 0
             while (isActive) {
                 runCatching { api.fetchStatus() }
                     .onSuccess { status ->
                         updateOngoingNotification(status)
+                        val pts = if (tick % 4 == 0) runCatching { api.fetchTelemetry(hours = 6) }.getOrNull() else null
+                        val todayCost = if (tick % 4 == 0) runCatching { api.fetchStats().day.costRub }.getOrNull() else null
+                        BoilerWidgetProvider.updateAll(this@BoilerMonitorService, status, pts, todayCost)
                         evaluateAlerts(status)
+                        tick++
                     }
                     .onFailure {
+                        BoilerWidgetProvider.updateOffline(this@BoilerMonitorService)
                         val nm = getSystemService(NotificationManager::class.java)
                         nm.notify(
                             NOTIF_ID_STATUS,

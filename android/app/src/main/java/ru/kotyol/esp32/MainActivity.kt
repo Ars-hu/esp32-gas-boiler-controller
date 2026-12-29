@@ -8,12 +8,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,11 +37,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AreaChart
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GpsFixed
+import androidx.compose.material.icons.rounded.Leaderboard
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -60,6 +70,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -159,6 +170,9 @@ fun BoilerDashboardScreen(
 
     var status by remember { mutableStateOf<BoilerStatus?>(null) }
     var telemetry by remember { mutableStateOf<List<TelemetryPoint>>(emptyList()) }
+    var stats by remember { mutableStateOf<BoilerStats?>(null) }
+    var selectedStatPeriod by remember { mutableStateOf("last_24h") }
+    var selectedStatsMonth by remember { mutableStateOf<String?>(null) }
     var selectedHours by remember { mutableStateOf<Int?>(24) }
     var selectedDate by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -172,7 +186,11 @@ fun BoilerDashboardScreen(
 
     var showLoginDialog by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
+    var activeTab by remember { mutableStateOf(0) }
     var scrubMode by remember { mutableStateOf(false) }
+    var showTempLayer by remember { mutableStateOf(true) }
+    var showHeatingLayer by remember { mutableStateOf(true) }
+    var showOfflineLayer by remember { mutableStateOf(true) }
 
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -205,10 +223,26 @@ fun BoilerDashboardScreen(
         }
     }
 
+    fun reloadStats(dateOverride: String? = selectedDate, monthOverride: String? = selectedStatsMonth) {
+        scope.launch {
+            runCatching { api.fetchStats(dateOverride, monthOverride) }.onSuccess {
+                stats = it
+                if (selectedStatsMonth == null) selectedStatsMonth = it.selectedMonth
+            }
+        }
+    }
+
     LaunchedEffect(selectedHours, selectedDate, serverRefreshTick) {
         while (true) {
             reloadAll()
             delay(5000)
+        }
+    }
+
+    LaunchedEffect(selectedDate, selectedStatsMonth, serverRefreshTick) {
+        while (true) {
+            reloadStats(selectedDate, selectedStatsMonth)
+            delay(30_000)
         }
     }
 
@@ -258,243 +292,344 @@ fun BoilerDashboardScreen(
                     }
                 }
             }
+        },
+        bottomBar = {
+            FloatingTabBar(
+                activeTab = activeTab,
+                onSelect = { activeTab = it }
+            )
         }
     ) { pad ->
-        Column(
+        AnimatedContent(
+            targetState = activeTab,
+            transitionSpec = {
+                val forward = targetState > initialState
+                (slideInHorizontally(animationSpec = tween(220)) { w -> if (forward) w / 6 else -w / 6 } +
+                    fadeIn(animationSpec = tween(200))) togetherWith
+                    (slideOutHorizontally(animationSpec = tween(180)) { w -> if (forward) -w / 8 else w / 8 } +
+                        fadeOut(animationSpec = tween(140)))
+            },
+            label = "mainTabs",
             modifier = Modifier
                 .padding(pad)
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            if (status != null && status?.online == false) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(Rose.copy(alpha = 0.12f))
-                        .border(1.dp, Rose.copy(alpha = 0.3f), RoundedCornerShape(24.dp))
-                        .padding(14.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Нет связи с контроллером ESP32", color = Color(0xFFFFE4E6), fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                        Text("Данные могут быть устаревшими — котёл работает автономно", color = Rose.copy(alpha = 0.85f), fontSize = 12.sp)
-                    }
-                }
-            }
-
-            errorMsg?.let {
-                Text(it, color = Rose, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
-            }
-
-            // KPI 2x2
-            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                M3Card(Modifier.weight(1f).fillMaxHeight()) {
-                    Text("ТЕМПЕРАТУРА", fontSize = 11.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        status?.lastTemp?.let { String.format("%.1f °C", it) } ?: "-- °C",
-                        fontSize = 28.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue
-                    )
-                }
-                M3Card(Modifier.weight(1f).fillMaxHeight()) {
-                    Text("СОСТОЯНИЕ", fontSize = 11.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.height(6.dp))
-                    val on = status?.boilerOn == true
-                    Text(if (on) "ВКЛЮЧЁН" else "ВЫКЛЮЧЕН", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = if (on) Emerald else Color(0xFF94A3B8))
-                    Spacer(Modifier.height(6.dp))
-                    val reasonLabel = mapReason(status?.activeReason)
+        ) { tab ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (status != null && status?.online == false) {
                     Box(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (on) Emerald.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.08f))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Rose.copy(alpha = 0.12f))
+                            .border(1.dp, Rose.copy(alpha = 0.3f), RoundedCornerShape(24.dp))
+                            .padding(14.dp)
                     ) {
-                        Text(reasonLabel, fontSize = 11.sp, color = if (on) Emerald else Color(0xFFCBD5E1))
-                    }
-                }
-            }
-
-            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                M3Card(Modifier.weight(1f).fillMaxHeight()) {
-                    Text("ГИСТЕРЕЗИС", fontSize = 11.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.height(6.dp))
-                    val minT = status?.tempMin ?: 5.0
-                    val maxT = status?.tempMax ?: 8.0
-                    Text("$minT – $maxT °C", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Amber)
-                    Spacer(Modifier.height(4.dp))
-                    Text("перегрев ≥ ${status?.overheatLimit?.toInt() ?: 93} °C", fontSize = 11.sp, color = Color(0xFF94A3B8))
-                }
-                M3Card(Modifier.weight(1f).fillMaxHeight()) {
-                    Text("ПРИОРИТЕТ", fontSize = 11.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.height(6.dp))
-                    listOf("Перегрев", "Прямая команда", "Почасовой (5 мин)", "Гистерезис").forEachIndexed { idx, item ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("${idx + 1}.", fontSize = 11.sp, color = Color(0xFF64748B), modifier = Modifier.width(14.dp))
-                            Text(item, fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Нет связи с контроллером ESP32", color = Color(0xFFFFE4E6), fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                            Text("Данные могут быть устаревшими — котёл работает автономно", color = Rose.copy(alpha = 0.85f), fontSize = 12.sp)
                         }
                     }
                 }
-            }
 
-            // Chart card
-            M3Card(Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("График температуры", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (scrubMode) PrimaryBlue.copy(alpha = 0.22f) else SurfaceHigh)
-                                .border(
-                                    1.dp,
-                                    if (scrubMode) PrimaryBlue.copy(alpha = 0.5f) else OutlineSoft,
-                                    CircleShape
-                                )
-                                .clickable { scrubMode = !scrubMode }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.GpsFixed,
-                                    contentDescription = "Режим прицела",
-                                    tint = if (scrubMode) PrimaryBlue else Color(0xFF94A3B8),
-                                    modifier = Modifier.size(14.dp)
-                                )
+                errorMsg?.let {
+                    Text(it, color = Rose, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                }
+
+                when (tab) {
+                    0 -> {
+                        // KPI 2x2
+                        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            M3Card(Modifier.weight(1f).fillMaxHeight()) {
+                                Text("ТЕМПЕРАТУРА", fontSize = 11.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.height(6.dp))
                                 Text(
-                                    "Замер",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (scrubMode) PrimaryBlue else Color(0xFFCBD5E1)
+                                    status?.lastTemp?.let { String.format("%.1f °C", it) } ?: "-- °C",
+                                    fontSize = 28.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue
                                 )
                             }
+                            M3Card(Modifier.weight(1f).fillMaxHeight()) {
+                                Text("СОСТОЯНИЕ", fontSize = 11.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.height(6.dp))
+                                val on = status?.boilerOn == true
+                                Text(if (on) "ВКЛЮЧЁН" else "ВЫКЛЮЧЕН", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = if (on) Emerald else Color(0xFF94A3B8))
+                                Spacer(Modifier.height(6.dp))
+                                val reasonLabel = mapReason(status?.activeReason)
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (on) Emerald.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.08f))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(reasonLabel, fontSize = 11.sp, color = if (on) Emerald else Color(0xFFCBD5E1))
+                                }
+                            }
                         }
-                        IconButton(onClick = { showDatePicker = true }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Rounded.CalendarMonth, contentDescription = "Дата", tint = PrimaryBlue)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(SurfaceHigh)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    listOf(6 to "6ч", 24 to "24ч", 72 to "3д").forEach { (h, label) ->
-                        val active = selectedDate == null && selectedHours == h
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (active) PrimaryBlue.copy(alpha = 0.2f) else Color.Transparent)
-                                .clickable { selectedDate = null; selectedHours = h }
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
-                        ) {
-                            Text(label, fontSize = 12.sp, color = if (active) PrimaryBlue else Color(0xFFCBD5E1), fontWeight = FontWeight.Medium)
-                        }
-                    }
-                    if (selectedDate != null) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(PrimaryBlue.copy(alpha = 0.2f))
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
-                        ) {
-                            Text(selectedDate!!, fontSize = 12.sp, color = PrimaryBlue, fontWeight = FontWeight.Medium)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(PrimaryBlue))
-                        Text("Температура", fontSize = 11.sp, color = Color(0xFFCBD5E1))
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(Emerald))
-                        Text("Нагрев", fontSize = 11.sp, color = Color(0xFFCBD5E1))
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(Rose))
-                        Text("Нет связи", fontSize = 11.sp, color = Color(0xFFCBD5E1))
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                TemperatureChart(
-                    points = telemetry,
-                    periodKey = "${selectedHours}_${selectedDate}",
-                    scrubMode = scrubMode,
-                    onLoadRange = { startIso, endIso -> api.fetchTelemetryRange(startIso, endIso) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
 
-            // Control card
-            val isAuth = status?.authenticated == true
-            M3Card(Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Управление", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                    if (!isAuth) {
-                        Text("Нужен вход", fontSize = 11.sp, color = PrimaryBlue)
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                ModeSegmentedSelector(
-                    current = modeInput,
-                    enabled = isAuth,
-                    onSelect = { mode ->
-                        modeInput = mode
-                        scope.launch {
-                            api.sendControl(manualOverride = mode).onSuccess { reloadAll() }
+                        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            M3Card(Modifier.weight(1f).fillMaxHeight()) {
+                                Text("ГИСТЕРЕЗИС", fontSize = 11.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.height(6.dp))
+                                val minT = status?.tempMin ?: 5.0
+                                val maxT = status?.tempMax ?: 8.0
+                                Text("$minT – $maxT °C", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Amber)
+                                Spacer(Modifier.height(4.dp))
+                                Text("перегрев ≥ ${status?.overheatLimit?.toInt() ?: 93} °C", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                            }
+                            M3Card(Modifier.weight(1f).fillMaxHeight()) {
+                                Text("ПРИОРИТЕТ", fontSize = 11.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.height(6.dp))
+                                listOf("Перегрев", "Прямая команда", "Почасовой (5 мин)", "Гистерезис").forEachIndexed { idx, item ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("${idx + 1}.", fontSize = 11.sp, color = Color(0xFF64748B), modifier = Modifier.width(14.dp))
+                                        Text(item, fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                                    }
+                                }
+                            }
+                        }
+
+                        // Control card right on Home tab — zero scrolling to switch boiler!
+                        val isAuth = status?.authenticated == true
+                        M3Card(Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Управление", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                if (!isAuth) {
+                                    Text("Нужен вход", fontSize = 11.sp, color = PrimaryBlue)
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            ModeSegmentedSelector(
+                                current = modeInput,
+                                enabled = isAuth,
+                                onSelect = { mode ->
+                                    modeInput = mode
+                                    scope.launch {
+                                        api.sendControl(manualOverride = mode).onSuccess { reloadAll() }
+                                    }
+                                }
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                TempStepper("Мин. °C", tempMinInput, isAuth, Modifier.weight(1f)) { delta ->
+                                    val next = round((tempMinInput + delta) * 10.0) / 10.0
+                                    if (next >= 1.0 && next < tempMaxInput) {
+                                        tempMinInput = next
+                                        scope.launch { api.sendControl(tempMin = next, tempMax = tempMaxInput).onSuccess { reloadAll() } }
+                                    }
+                                }
+                                TempStepper("Макс. °C", tempMaxInput, isAuth, Modifier.weight(1f)) { delta ->
+                                    val next = round((tempMaxInput + delta) * 10.0) / 10.0
+                                    if (next <= 85.0 && next > tempMinInput) {
+                                        tempMaxInput = next
+                                        scope.launch { api.sendControl(tempMin = tempMinInput, tempMax = next).onSuccess { reloadAll() } }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            ToggleRow("Почасовой прогрев (5 мин/час)", hourlyInput, isAuth) { checked ->
+                                hourlyInput = checked
+                                scope.launch { api.sendControl(hourlyEnabled = checked).onSuccess { reloadAll() } }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            ToggleRow("Уведомления", alertsInput, isAuth) { checked ->
+                                alertsInput = checked
+                                scope.launch { api.sendControl(alertsEnabled = checked).onSuccess { reloadAll() } }
+                            }
                         }
                     }
-                )
-                Spacer(Modifier.height(14.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TempStepper("Мин. °C", tempMinInput, isAuth, Modifier.weight(1f)) { delta ->
-                        val next = round((tempMinInput + delta) * 10.0) / 10.0
-                        if (next >= 1.0 && next < tempMaxInput) {
-                            tempMinInput = next
-                            scope.launch { api.sendControl(tempMin = next, tempMax = tempMaxInput).onSuccess { reloadAll() } }
+
+                    1 -> {
+                        // Compact live readout strip on Chart tab
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(SurfaceCard)
+                                .border(1.dp, OutlineSoft, RoundedCornerShape(22.dp))
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                status?.lastTemp?.let { String.format("%.1f °C", it) } ?: "-- °C",
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryBlue
+                            )
+                            val on = status?.boilerOn == true
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    if (on) "ВКЛЮЧЁН" else "ВЫКЛЮЧЕН",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (on) Emerald else Color(0xFF94A3B8)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (on) Emerald.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.08f))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        mapReason(status?.activeReason),
+                                        fontSize = 11.sp,
+                                        color = if (on) Emerald else Color(0xFFCBD5E1)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Chart card
+                        M3Card(Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("График температуры", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (scrubMode) PrimaryBlue.copy(alpha = 0.22f) else SurfaceHigh)
+                                            .border(
+                                                1.dp,
+                                                if (scrubMode) PrimaryBlue.copy(alpha = 0.5f) else OutlineSoft,
+                                                CircleShape
+                                            )
+                                            .clickable { scrubMode = !scrubMode }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.GpsFixed,
+                                                contentDescription = "Режим прицела",
+                                                tint = if (scrubMode) PrimaryBlue else Color(0xFF94A3B8),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                "Замер",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = if (scrubMode) PrimaryBlue else Color(0xFFCBD5E1)
+                                            )
+                                        }
+                                    }
+                                    IconButton(onClick = { showDatePicker = true }, modifier = Modifier.size(32.dp)) {
+                                        Icon(Icons.Rounded.CalendarMonth, contentDescription = "Дата", tint = PrimaryBlue)
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(SurfaceHigh)
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                listOf(6 to "6ч", 24 to "24ч", 72 to "3д").forEach { (h, label) ->
+                                    val active = selectedDate == null && selectedHours == h
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (active) PrimaryBlue.copy(alpha = 0.2f) else Color.Transparent)
+                                            .clickable { selectedDate = null; selectedHours = h }
+                                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(label, fontSize = 12.sp, color = if (active) PrimaryBlue else Color(0xFFCBD5E1), fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                                if (selectedDate != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(PrimaryBlue.copy(alpha = 0.2f))
+                                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(selectedDate!!, fontSize = 12.sp, color = PrimaryBlue, fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                LegendToggleChip("Температура", PrimaryBlue, showTempLayer) { showTempLayer = !showTempLayer }
+                                LegendToggleChip("Нагрев", Emerald, showHeatingLayer) { showHeatingLayer = !showHeatingLayer }
+                                LegendToggleChip("Нет связи", Rose, showOfflineLayer) { showOfflineLayer = !showOfflineLayer }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            TemperatureChart(
+                                points = telemetry,
+                                periodKey = "${selectedHours}_${selectedDate}",
+                                scrubMode = scrubMode,
+                                showTemp = showTempLayer,
+                                showHeating = showHeatingLayer,
+                                showOffline = showOfflineLayer,
+                                onLoadRange = { startIso, endIso -> api.fetchTelemetryRange(startIso, endIso) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
-                    TempStepper("Макс. °C", tempMaxInput, isAuth, Modifier.weight(1f)) { delta ->
-                        val next = round((tempMaxInput + delta) * 10.0) / 10.0
-                        if (next <= 85.0 && next > tempMinInput) {
-                            tempMaxInput = next
-                            scope.launch { api.sendControl(tempMin = tempMinInput, tempMax = next).onSuccess { reloadAll() } }
-                        }
+
+                    else -> {
+                        // Runtime & gas summary card
+                        RuntimeStatsCard(
+                            stats = stats,
+                            activePeriod = selectedStatPeriod,
+                            isAuth = status?.authenticated == true,
+                            onSelectPeriod = { selectedStatPeriod = it },
+                            onShiftMonth = { delta ->
+                                val base = selectedStatsMonth ?: stats?.selectedMonth ?: return@RuntimeStatsCard
+                                val curYm = java.time.YearMonth.now()
+                                val nextYm = runCatching { java.time.YearMonth.parse(base).plusMonths(delta.toLong()) }.getOrNull()
+                                    ?: return@RuntimeStatsCard
+                                if (nextYm.isAfter(curYm)) return@RuntimeStatsCard
+                                val nextKey = nextYm.toString()
+                                selectedStatsMonth = nextKey
+                                selectedStatPeriod = "month"
+                                reloadStats(selectedDate, nextKey)
+                            },
+                            onSelectDay = { dateStr ->
+                                // Keep summary scrubbing purely local; only sync when opening chart tab
+                                selectedStatPeriod = "day"
+                            },
+                            onOpenDayChart = { dateStr ->
+                                selectedDate = dateStr
+                                selectedStatsMonth = dateStr.take(7)
+                                selectedHours = null
+                                selectedStatPeriod = "day"
+                                activeTab = 1
+                            },
+                            onUpdateGas = { rate, tariff ->
+                                scope.launch {
+                                    api.sendControl(gasM3PerHour = rate, gasTariff = tariff)
+                                        .onSuccess { reloadStats(selectedDate, selectedStatsMonth) }
+                                }
+                            }
+                        )
                     }
-                }
-                Spacer(Modifier.height(12.dp))
-                ToggleRow("Почасовой прогрев (5 мин/час)", hourlyInput, isAuth) { checked ->
-                    hourlyInput = checked
-                    scope.launch { api.sendControl(hourlyEnabled = checked).onSuccess { reloadAll() } }
                 }
                 Spacer(Modifier.height(8.dp))
-                ToggleRow("Уведомления", alertsInput, isAuth) { checked ->
-                    alertsInput = checked
-                    scope.launch { api.sendControl(alertsEnabled = checked).onSuccess { reloadAll() } }
-                }
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 
@@ -539,7 +674,9 @@ fun BoilerDashboardScreen(
                 TextButton(onClick = {
                     state.selectedDateMillis?.let { ms ->
                         val dt = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
-                        selectedDate = dt.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                        val picked = dt.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                        selectedDate = picked
+                        selectedStatsMonth = picked.take(7)
                         selectedHours = null
                     }
                     showDatePicker = false
@@ -865,10 +1002,39 @@ private fun computeTimeTicks(visStartMs: Long, visEndMs: Long, zone: ZoneId): Li
 }
 
 @Composable
+fun LegendToggleChip(label: String, color: Color, active: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (active) color.copy(alpha = 0.10f) else Color.Transparent)
+            .clickable { onClick() }
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(if (active) color else color.copy(alpha = 0.28f))
+        )
+        Text(
+            label,
+            fontSize = 11.sp,
+            color = if (active) Color(0xFFCBD5E1) else Color(0xFF64748B),
+            textDecoration = if (active) TextDecoration.None else TextDecoration.LineThrough
+        )
+    }
+}
+
+@Composable
 fun TemperatureChart(
     points: List<TelemetryPoint>,
     periodKey: String = "",
     scrubMode: Boolean = false,
+    showTemp: Boolean = true,
+    showHeating: Boolean = true,
+    showOffline: Boolean = true,
     onLoadRange: (suspend (String, String) -> List<TelemetryPoint>)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -1015,131 +1181,6 @@ fun TemperatureChart(
     val timeTicks = remember(visStartMs, visEndMs, zone) { computeTimeTicks(visStartMs, visEndMs, zone) }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Fixed readout bar above chart — never blocks the curve under your finger!
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(42.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(SurfaceHigh.copy(alpha = if (selectedIdx != null) 0.92f else 0.45f))
-                .border(1.dp, if (selectedIdx != null) OutlineSoft else Color.Transparent, RoundedCornerShape(14.dp))
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            if (selectedIdx != null && selectedIdx in renderPoints.indices) {
-                val p = renderPoints[selectedIdx]
-                val fmt = if (showSeconds) fullSecFmt else fullFmt
-                val tStr = runCatching { fmt.format(Instant.ofEpochMilli(renderMs[selectedIdx])) }.getOrDefault("")
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(tStr, fontSize = 11.sp, color = Color(0xFF94A3B8))
-                    if (p.offline || p.temp == null) {
-                        Text("Нет связи", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Rose)
-                    } else {
-                        Text(
-                            String.format("%.1f °C", p.temp),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = PrimaryBlue
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (p.boilerOn) Emerald.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f))
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                if (p.boilerOn) "Вкл" else "Выкл",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (p.boilerOn) Emerald else Color(0xFF94A3B8)
-                            )
-                        }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = {
-                            val nextIdx = (selectedIdx - 1).coerceAtLeast(0)
-                            selectedMs = renderMs[nextIdx]
-                        },
-                        enabled = selectedIdx > 0,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.ChevronLeft,
-                            contentDescription = "Предыдущая точка",
-                            tint = if (selectedIdx > 0) Color.White else Color(0xFF475569),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            val nextIdx = (selectedIdx + 1).coerceAtMost(renderMs.lastIndex)
-                            selectedMs = renderMs[nextIdx]
-                        },
-                        enabled = selectedIdx < renderMs.lastIndex,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.ChevronRight,
-                            contentDescription = "Следующая точка",
-                            tint = if (selectedIdx < renderMs.lastIndex) Color.White else Color(0xFF475569),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { selectedMs = null },
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = "Скрыть замер",
-                            tint = Color(0xFF94A3B8),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            } else {
-                Text(
-                    if (scrubMode) "Проведи пальцем по графику для замера" else "Тап или удержание — точный замер",
-                    fontSize = 11.sp,
-                    color = if (scrubMode) PrimaryBlue.copy(alpha = 0.9f) else Color(0xFF64748B),
-                    modifier = Modifier.weight(1f)
-                )
-                if (safeSpan < 0.98f) {
-                    val suffix = when {
-                        isLoadingDetail -> " …"
-                        useDetail -> " HD"
-                        else -> ""
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(PrimaryBlue.copy(alpha = 0.16f))
-                            .clickable {
-                                viewSpan = 1f
-                                viewStart = 0f
-                                detailPoints = emptyList()
-                                selectedMs = null
-                            }
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            String.format("%.1f×%s · Сброс", 1f / safeSpan, suffix),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = PrimaryBlue
-                        )
-                    }
-                }
-            }
-        }
-
         Box(modifier = Modifier.fillMaxWidth().height(216.dp)) {
             Canvas(
                 modifier = Modifier
@@ -1304,7 +1345,21 @@ fun TemperatureChart(
                     textAlign = android.graphics.Paint.Align.CENTER
                 }
 
-                // Horizontal grid lines + Y-axis temperature labels (1 decimal)
+                // Axis hairlines
+                drawLine(
+                    color = Color.White.copy(alpha = 0.14f),
+                    start = Offset(leftPad, topPad),
+                    end = Offset(leftPad, topPad + chartH),
+                    strokeWidth = 1.dp.toPx()
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = 0.14f),
+                    start = Offset(leftPad, topPad + chartH),
+                    end = Offset(size.width - rightPad, topPad + chartH),
+                    strokeWidth = 1.dp.toPx()
+                )
+
+                // Horizontal grid lines + Y-axis major & minor ticks ("чёрточки") + temperature labels
                 val ySteps = 4
                 for (i in 0..ySteps) {
                     val frac = i / ySteps.toFloat()
@@ -1315,7 +1370,14 @@ fun TemperatureChart(
                         end = Offset(size.width - rightPad, y),
                         strokeWidth = 1.dp.toPx()
                     )
-                    if (visibleTemps.isNotEmpty()) {
+                    if (showTemp && visibleTemps.isNotEmpty()) {
+                        // Major tick mark
+                        drawLine(
+                            color = Color(0xFF94A3B8).copy(alpha = 0.6f),
+                            start = Offset(leftPad - 5.dp.toPx(), y),
+                            end = Offset(leftPad, y),
+                            strokeWidth = 1.dp.toPx()
+                        )
                         val tempVal = minT + (maxT - minT) * frac
                         drawContext.canvas.nativeCanvas.drawText(
                             String.format("%.1f°", tempVal),
@@ -1323,12 +1385,28 @@ fun TemperatureChart(
                             y + 3.5.dp.toPx(),
                             yTextPaint
                         )
+                        // Intermediate minor tick marks between major temperature lines (25%, 50%, 75%)
+                        if (i < ySteps) {
+                            val nextY = topPad + chartH * (1f - (i + 1) / ySteps.toFloat())
+                            for (s in 1..3) {
+                                val subY = y + (nextY - y) * s / 4f
+                                val tickLen = if (s == 2) 4.dp.toPx() else 2.2.dp.toPx()
+                                val tickAlpha = if (s == 2) 0.42f else 0.24f
+                                drawLine(
+                                    color = Color(0xFF94A3B8).copy(alpha = tickAlpha),
+                                    start = Offset(leftPad - tickLen, subY),
+                                    end = Offset(leftPad, subY),
+                                    strokeWidth = 1.dp.toPx()
+                                )
+                            }
+                        }
                     }
                 }
 
-                // Vertical time grid lines + centered time tick labels (matching website)
+                // Vertical time grid lines + major & halfway minor tick marks + centered labels
                 val minLabelGapPx = if (showSeconds) 58.dp.toPx() else 44.dp.toPx()
                 var lastDrawnLabelX = Float.NEGATIVE_INFINITY
+                var prevTickX: Float? = null
                 for (tickMs in timeTicks) {
                     val x = xOfMs(tickMs)
                     if (x < leftPad - 1f || x > size.width - rightPad + 1f) continue
@@ -1339,11 +1417,21 @@ fun TemperatureChart(
                         strokeWidth = 1.dp.toPx()
                     )
                     drawLine(
-                        color = Color.White.copy(alpha = 0.14f),
+                        color = Color(0xFF94A3B8).copy(alpha = 0.5f),
                         start = Offset(x, topPad + chartH),
-                        end = Offset(x, topPad + chartH + 4.dp.toPx()),
+                        end = Offset(x, topPad + chartH + 5.dp.toPx()),
                         strokeWidth = 1.dp.toPx()
                     )
+                    prevTickX?.let { px ->
+                        val midX = (px + x) / 2f
+                        drawLine(
+                            color = Color(0xFF94A3B8).copy(alpha = 0.28f),
+                            start = Offset(midX, topPad + chartH),
+                            end = Offset(midX, topPad + chartH + 3.dp.toPx()),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
+                    prevTickX = x
                     if (x - lastDrawnLabelX >= minLabelGapPx) {
                         val halfW = if (showSeconds) 24.dp.toPx() else 18.dp.toPx()
                         val drawX = x.coerceIn(leftPad + halfW * 0.4f, (size.width - rightPad - halfW * 0.4f).coerceAtLeast(leftPad))
@@ -1367,111 +1455,117 @@ fun TemperatureChart(
 
                 clipRect(left = leftPad, top = topPad, right = size.width - rightPad, bottom = topPad + chartH) {
                     // Red offline background bands (exact real duration)
-                    var offStart: Int? = null
-                    for (idx in renderPoints.indices) {
-                        val isOff = renderPoints[idx].offline
-                        if (isOff && offStart == null) {
-                            offStart = idx
-                        } else if (!isOff && offStart != null) {
+                    if (showOffline) {
+                        var offStart: Int? = null
+                        for (idx in renderPoints.indices) {
+                            val isOff = renderPoints[idx].offline
+                            if (isOff && offStart == null) {
+                                offStart = idx
+                            } else if (!isOff && offStart != null) {
+                                val x0 = xOfMs(renderMs[offStart]) - bucketPx * 0.5f
+                                val x1 = xOfMs(renderMs[idx]) - bucketPx * 0.5f
+                                drawRect(
+                                    color = Rose.copy(alpha = 0.28f),
+                                    topLeft = Offset(x0, topPad),
+                                    size = Size((x1 - x0).coerceAtLeast(1f), chartH)
+                                )
+                                offStart = null
+                            }
+                        }
+                        if (offStart != null && renderPoints.isNotEmpty()) {
                             val x0 = xOfMs(renderMs[offStart]) - bucketPx * 0.5f
-                            val x1 = xOfMs(renderMs[idx]) - bucketPx * 0.5f
+                            val x1 = xOfMs(renderMs.last()) + bucketPx * 0.5f
                             drawRect(
                                 color = Rose.copy(alpha = 0.28f),
                                 topLeft = Offset(x0, topPad),
                                 size = Size((x1 - x0).coerceAtLeast(1f), chartH)
                             )
-                            offStart = null
                         }
-                    }
-                    if (offStart != null && renderPoints.isNotEmpty()) {
-                        val x0 = xOfMs(renderMs[offStart]) - bucketPx * 0.5f
-                        val x1 = xOfMs(renderMs.last()) + bucketPx * 0.5f
-                        drawRect(
-                            color = Rose.copy(alpha = 0.28f),
-                            topLeft = Offset(x0, topPad),
-                            size = Size((x1 - x0).coerceAtLeast(1f), chartH)
-                        )
                     }
 
                     // Green heating background bands
-                    var runStart: Int? = null
-                    for (idx in renderPoints.indices) {
-                        val on = !renderPoints[idx].offline && renderPoints[idx].boilerOn
-                        if (on && runStart == null) {
-                            runStart = idx
-                        } else if (!on && runStart != null) {
+                    if (showHeating) {
+                        var runStart: Int? = null
+                        for (idx in renderPoints.indices) {
+                            val on = !renderPoints[idx].offline && renderPoints[idx].boilerOn
+                            if (on && runStart == null) {
+                                runStart = idx
+                            } else if (!on && runStart != null) {
+                                val x0 = xOfMs(renderMs[runStart]) - bucketPx * 0.5f
+                                val x1 = xOfMs(renderMs[idx]) - bucketPx * 0.5f
+                                drawRect(
+                                    color = Emerald.copy(alpha = 0.22f),
+                                    topLeft = Offset(x0, topPad),
+                                    size = Size((x1 - x0).coerceAtLeast(1f), chartH)
+                                )
+                                runStart = null
+                            }
+                        }
+                        if (runStart != null && renderPoints.isNotEmpty()) {
                             val x0 = xOfMs(renderMs[runStart]) - bucketPx * 0.5f
-                            val x1 = xOfMs(renderMs[idx]) - bucketPx * 0.5f
+                            val x1 = xOfMs(renderMs.last()) + bucketPx * 0.5f
                             drawRect(
                                 color = Emerald.copy(alpha = 0.22f),
                                 topLeft = Offset(x0, topPad),
                                 size = Size((x1 - x0).coerceAtLeast(1f), chartH)
                             )
-                            runStart = null
                         }
-                    }
-                    if (runStart != null && renderPoints.isNotEmpty()) {
-                        val x0 = xOfMs(renderMs[runStart]) - bucketPx * 0.5f
-                        val x1 = xOfMs(renderMs.last()) + bucketPx * 0.5f
-                        drawRect(
-                            color = Emerald.copy(alpha = 0.22f),
-                            topLeft = Offset(x0, topPad),
-                            size = Size((x1 - x0).coerceAtLeast(1f), chartH)
-                        )
                     }
 
                     // Smooth cubic Bezier path split cleanly across offline gaps
-                    val segment = mutableListOf<Offset>()
-                    fun flushSegment() {
-                        if (segment.isEmpty()) return
-                        if (segment.size == 1) {
-                            drawCircle(color = PrimaryBlue, radius = 2.8.dp.toPx(), center = segment.first())
-                        } else {
-                            val linePath = Path()
-                            val fillPath = Path()
-                            segment.forEachIndexed { i, pt ->
-                                if (i == 0) {
-                                    linePath.moveTo(pt.x, pt.y)
-                                    fillPath.moveTo(pt.x, topPad + chartH)
-                                    fillPath.lineTo(pt.x, pt.y)
-                                } else {
-                                    val prev = segment[i - 1]
-                                    val midX = (prev.x + pt.x) / 2f
-                                    linePath.cubicTo(midX, prev.y, midX, pt.y, pt.x, pt.y)
-                                    fillPath.cubicTo(midX, prev.y, midX, pt.y, pt.x, pt.y)
+                    if (showTemp) {
+                        val segment = mutableListOf<Offset>()
+                        fun flushSegment() {
+                            if (segment.isEmpty()) return
+                            if (segment.size == 1) {
+                                drawCircle(color = PrimaryBlue, radius = 2.8.dp.toPx(), center = segment.first())
+                            } else {
+                                val linePath = Path()
+                                val fillPath = Path()
+                                segment.forEachIndexed { i, pt ->
+                                    if (i == 0) {
+                                        linePath.moveTo(pt.x, pt.y)
+                                        fillPath.moveTo(pt.x, topPad + chartH)
+                                        fillPath.lineTo(pt.x, pt.y)
+                                    } else {
+                                        val prev = segment[i - 1]
+                                        val midX = (prev.x + pt.x) / 2f
+                                        linePath.cubicTo(midX, prev.y, midX, pt.y, pt.x, pt.y)
+                                        fillPath.cubicTo(midX, prev.y, midX, pt.y, pt.x, pt.y)
+                                    }
                                 }
-                            }
-                            fillPath.lineTo(segment.last().x, topPad + chartH)
-                            fillPath.close()
-                            drawPath(
-                                path = fillPath,
-                                brush = Brush.verticalGradient(
-                                    listOf(PrimaryBlue.copy(alpha = 0.20f), Color.Transparent),
-                                    startY = topPad,
-                                    endY = topPad + chartH
+                                fillPath.lineTo(segment.last().x, topPad + chartH)
+                                fillPath.close()
+                                drawPath(
+                                    path = fillPath,
+                                    brush = Brush.verticalGradient(
+                                        listOf(PrimaryBlue.copy(alpha = 0.20f), Color.Transparent),
+                                        startY = topPad,
+                                        endY = topPad + chartH
+                                    )
                                 )
-                            )
-                            drawPath(
-                                path = linePath,
-                                color = PrimaryBlue,
-                                style = Stroke(width = 2.3.dp.toPx(), cap = StrokeCap.Round)
-                            )
+                                drawPath(
+                                    path = linePath,
+                                    color = PrimaryBlue,
+                                    style = Stroke(width = 2.3.dp.toPx(), cap = StrokeCap.Round)
+                                )
+                            }
+                            segment.clear()
                         }
-                        segment.clear()
-                    }
 
-                    for (idx in renderPoints.indices) {
-                        val p = renderPoints[idx]
-                        val t = p.temp
-                        if (p.offline || t == null) {
-                            flushSegment()
-                        } else {
-                            val normY = ((t - minT) / (maxT - minT)).toFloat().coerceIn(0f, 1f)
-                            val y = topPad + chartH * (1f - normY)
-                            segment.add(Offset(xOfMs(renderMs[idx]), y))
+                        for (idx in renderPoints.indices) {
+                            val p = renderPoints[idx]
+                            val t = p.temp
+                            if (p.offline || t == null) {
+                                flushSegment()
+                            } else {
+                                val normY = ((t - minT) / (maxT - minT)).toFloat().coerceIn(0f, 1f)
+                                val y = topPad + chartH * (1f - normY)
+                                segment.add(Offset(xOfMs(renderMs[idx]), y))
+                            }
                         }
+                        flushSegment()
                     }
-                    flushSegment()
 
                     // Crosshair for selected point (vertical + subtle horizontal line + glowing dot)
                     selectedIdx?.let { idx ->
@@ -1486,7 +1580,7 @@ fun TemperatureChart(
                                 strokeWidth = 1.25.dp.toPx()
                             )
                             p.temp?.let { t ->
-                                if (!p.offline) {
+                                if (showTemp && !p.offline) {
                                     val normY = ((t - minT) / (maxT - minT)).toFloat().coerceIn(0f, 1f)
                                     val py = topPad + chartH * (1f - normY)
                                     drawLine(
@@ -1535,6 +1629,835 @@ fun TemperatureChart(
                 }
             }
         }
+
+        // Fixed readout bar below chart for cleaner top alignment
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(SurfaceHigh.copy(alpha = if (selectedIdx != null) 0.92f else 0.45f))
+                .border(1.dp, if (selectedIdx != null) OutlineSoft else Color.Transparent, RoundedCornerShape(14.dp))
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            if (selectedIdx != null && selectedIdx in renderPoints.indices) {
+                val p = renderPoints[selectedIdx]
+                val fmt = if (showSeconds) fullSecFmt else fullFmt
+                val tStr = runCatching { fmt.format(Instant.ofEpochMilli(renderMs[selectedIdx])) }.getOrDefault("")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(tStr, fontSize = 11.sp, color = Color(0xFF94A3B8))
+                    if (p.offline || p.temp == null) {
+                        Text("Нет связи", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Rose)
+                    } else {
+                        Text(
+                            String.format("%.1f °C", p.temp),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PrimaryBlue
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (p.boilerOn) Emerald.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                if (p.boilerOn) "Вкл" else "Выкл",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (p.boilerOn) Emerald else Color(0xFF94A3B8)
+                            )
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            val nextIdx = (selectedIdx - 1).coerceAtLeast(0)
+                            selectedMs = renderMs[nextIdx]
+                        },
+                        enabled = selectedIdx > 0,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.ChevronLeft,
+                            contentDescription = "Предыдущая точка",
+                            tint = if (selectedIdx > 0) Color.White else Color(0xFF475569),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val nextIdx = (selectedIdx + 1).coerceAtMost(renderMs.lastIndex)
+                            selectedMs = renderMs[nextIdx]
+                        },
+                        enabled = selectedIdx < renderMs.lastIndex,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = "Следующая точка",
+                            tint = if (selectedIdx < renderMs.lastIndex) Color.White else Color(0xFF475569),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { selectedMs = null },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Скрыть замер",
+                            tint = Color(0xFF94A3B8),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    if (scrubMode) "Проведи пальцем по графику для замера" else "Тап или удержание — точный замер",
+                    fontSize = 11.sp,
+                    color = if (scrubMode) PrimaryBlue.copy(alpha = 0.9f) else Color(0xFF64748B),
+                    modifier = Modifier.weight(1f)
+                )
+                if (safeSpan < 0.98f) {
+                    val suffix = when {
+                        isLoadingDetail -> " …"
+                        useDetail -> " HD"
+                        else -> ""
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(PrimaryBlue.copy(alpha = 0.16f))
+                            .clickable {
+                                viewSpan = 1f
+                                viewStart = 0f
+                                detailPoints = emptyList()
+                                selectedMs = null
+                            }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            String.format("%.1f×%s · Сброс", 1f / safeSpan, suffix),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = PrimaryBlue
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatBurnHours(hours: Double): String {
+    val totalMins = (hours * 60.0).roundToInt().coerceAtLeast(0)
+    val h = totalMins / 60
+    val m = totalMins % 60
+    return if (h == 0) "$m мин" else String.format("%d ч %02d м", h, m)
+}
+
+@Composable
+fun FloatingTabBar(activeTab: Int, onSelect: (Int) -> Unit) {
+    val items = listOf(
+        Triple(0, "Главная", Icons.Rounded.LocalFireDepartment),
+        Triple(1, "График", Icons.Rounded.AreaChart),
+        Triple(2, "Сводка", Icons.Rounded.Leaderboard)
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(BgDark.copy(alpha = 0.92f))
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(30.dp))
+                .background(SurfaceCard)
+                .border(1.dp, OutlineSoft, RoundedCornerShape(30.dp))
+                .padding(5.dp)
+        ) {
+            val tabWidth = maxWidth / items.size
+            val offset by animateDpAsState(
+                targetValue = tabWidth * activeTab,
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+                label = "tabPillOffset"
+            )
+            Box(
+                modifier = Modifier
+                    .offset(x = offset)
+                    .width(tabWidth)
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(25.dp))
+                    .background(PrimaryBlue.copy(alpha = 0.18f))
+                    .border(1.dp, PrimaryBlue.copy(alpha = 0.34f), RoundedCornerShape(25.dp))
+            )
+            Row(modifier = Modifier.fillMaxWidth()) {
+                items.forEach { (idx, label, icon) ->
+                    val selected = idx == activeTab
+                    val tint by animateColorAsState(
+                        targetValue = if (selected) PrimaryBlue else Color(0xFF94A3B8),
+                        animationSpec = tween(180),
+                        label = "tabTint"
+                    )
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 1.09f else 0.95f,
+                        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+                        label = "tabIconScale"
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .clip(RoundedCornerShape(25.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { onSelect(idx) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+                    ) {
+                        Icon(
+                            icon,
+                            contentDescription = label,
+                            tint = tint,
+                            modifier = Modifier
+                                .size(21.dp)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
+                        )
+                        Text(
+                            label,
+                            fontSize = 10.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = tint
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun RuntimeStatsCard(
+    stats: BoilerStats?,
+    activePeriod: String,
+    isAuth: Boolean,
+    onSelectPeriod: (String) -> Unit,
+    onShiftMonth: (Int) -> Unit,
+    onSelectDay: (String) -> Unit,
+    onOpenDayChart: (String) -> Unit = {},
+    onUpdateGas: (Double, Double) -> Unit
+) {
+    var showGasConfig by remember { mutableStateOf(false) }
+    var barMetric by remember { mutableStateOf("burn_hours") }
+    var rateText by remember(stats?.gasM3PerHour) { mutableStateOf(stats?.gasM3PerHour?.toString() ?: "1.8") }
+    var tariffText by remember(stats?.gasTariff) { mutableStateOf(stats?.gasTariff?.toString() ?: "7.5") }
+
+    // Local selection inside the loaded month makes bar scrubbing & arrow stepping instant (zero network calls)
+    val daily = stats?.daily.orEmpty()
+    var localDayDate by remember(stats?.selectedMonth) { mutableStateOf<String?>(null) }
+    LaunchedEffect(stats?.selectedDate, stats?.selectedMonth) {
+        val sd = stats?.selectedDate
+        if (sd != null && daily.any { it.date == sd }) {
+            localDayDate = sd
+        } else if (localDayDate == null || daily.none { it.date == localDayDate }) {
+            localDayDate = daily.lastOrNull { it.observedHours > 0.0 }?.date ?: daily.lastOrNull()?.date
+        }
+    }
+
+    val activeBarIdx = daily.indexOfFirst { it.date == localDayDate }.takeIf { it >= 0 }
+        ?: daily.indexOfLast { it.observedHours > 0.0 }.takeIf { it >= 0 }
+    val activeBarDay = activeBarIdx?.let { daily.getOrNull(it) }
+
+    val period = when (activePeriod) {
+        "day" -> activeBarDay ?: stats?.day
+        "week" -> stats?.week
+        "month" -> stats?.month
+        else -> stats?.last24h
+    }
+
+    M3Card(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Сводка работы", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(SurfaceHigh)
+                    .border(1.dp, OutlineSoft, CircleShape)
+                    .clickable { showGasConfig = !showGasConfig }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                val badge = if (stats != null) "${stats.gasM3PerHour} м³/ч · ${stats.gasTariff} ₽" else "1.8 м³/ч · 7.5 ₽"
+                Text(badge, fontSize = 11.sp, color = Color(0xFFCBD5E1))
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(SurfaceHigh)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            val dayLabel = (if (activePeriod == "day") activeBarDay?.label else stats?.day?.label) ?: "День"
+            val monthLabel = stats?.month?.label ?: "Месяц"
+            listOf(
+                "last_24h" to "24ч",
+                "day" to dayLabel,
+                "week" to "7д",
+                "month" to monthLabel
+            ).forEach { (key, label) ->
+                val active = activePeriod == key
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                        .background(if (active) PrimaryBlue.copy(alpha = 0.2f) else Color.Transparent)
+                        .clickable { onSelectPeriod(key) }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        label,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        fontWeight = FontWeight.Medium,
+                        color = if (active) PrimaryBlue else Color(0xFFCBD5E1)
+                    )
+                }
+            }
+        }
+
+        if (showGasConfig) {
+            Spacer(Modifier.height(10.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(SurfaceHigh.copy(alpha = 0.78f))
+                    .border(1.dp, OutlineSoft, RoundedCornerShape(18.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = rateText,
+                        onValueChange = { rateText = it },
+                        label = { Text("м³/ч", fontSize = 11.sp) },
+                        singleLine = true,
+                        enabled = isAuth,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = tariffText,
+                        onValueChange = { tariffText = it },
+                        label = { Text("₽/м³", fontSize = 11.sp) },
+                        singleLine = true,
+                        enabled = isAuth,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (isAuth) "Сохраняется на сервере" else "Войдите, чтобы изменить",
+                        fontSize = 11.sp,
+                        color = if (isAuth) Color(0xFF94A3B8) else PrimaryBlue
+                    )
+                    if (isAuth) {
+                        Button(
+                            onClick = {
+                                val r = rateText.replace(',', '.').toDoubleOrNull()
+                                val t = tariffText.replace(',', '.').toDoubleOrNull()
+                                if (r != null && r in 0.1..20.0 && t != null && t in 0.0..500.0) {
+                                    onUpdateGas(r, t)
+                                    showGasConfig = false
+                                }
+                            },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue, contentColor = OnPrimaryBlue)
+                        ) { Text("Применить", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatTile(
+                label = "НАРАБОТКА",
+                value = period?.let { formatBurnHours(it.burnHours) } ?: "--",
+                sub = period?.let { String.format("%.1f%% времени", it.dutyPct) } ?: "--",
+                valueColor = Emerald,
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            )
+            StatTile(
+                label = "ПУСКИ",
+                value = period?.starts?.toString() ?: "--",
+                sub = "включений",
+                valueColor = PrimaryBlue,
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatTile(
+                label = "РАСХОД ГАЗА",
+                value = period?.let { String.format("~%.2f м³", it.gasM3) } ?: "--",
+                sub = "оценка",
+                valueColor = Amber,
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            )
+            StatTile(
+                label = "СТОИМОСТЬ",
+                value = period?.let { "~${it.costRub.roundToInt()} ₽" } ?: "--",
+                sub = period?.let { String.format("%.1f ₽ расчёт", it.costRub) } ?: "--",
+                valueColor = Color.White,
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+        val meta = if (period != null) {
+            val tPart = if (period.avgTemp != null) {
+                String.format("Средняя %.1f °C (%.1f–%.1f°)", period.avgTemp, period.minTemp ?: 0.0, period.maxTemp ?: 0.0)
+            } else "Нет данных"
+            val covPart = if (period.observedHours >= 48.0) {
+                String.format("%.1f дн.", period.observedHours / 24.0)
+            } else {
+                String.format("%.1f ч", period.observedHours)
+            }
+            "${period.label} · $tPart · охват $covPart"
+        } else {
+            "Загрузка сводки..."
+        }
+        Text(meta, fontSize = 11.sp, color = Color(0xFF94A3B8))
+
+        if (daily.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+            Spacer(Modifier.height(10.dp))
+
+            // Month navigation + metric toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(SurfaceHigh)
+                        .border(1.dp, OutlineSoft, CircleShape)
+                        .padding(horizontal = 2.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { onShiftMonth(-1) }, modifier = Modifier.size(26.dp)) {
+                        Icon(
+                            Icons.Rounded.ChevronLeft,
+                            contentDescription = "Предыдущий месяц",
+                            tint = Color(0xFFCBD5E1),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        stats?.monthLabel ?: "--",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFFE2E8F0),
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    val canNext = stats?.canNextMonth == true
+                    IconButton(
+                        onClick = { onShiftMonth(1) },
+                        enabled = canNext,
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = "Следующий месяц",
+                            tint = if (canNext) Color(0xFFCBD5E1) else Color(0xFF475569),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(SurfaceHigh)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    listOf("burn_hours" to "Часы", "starts" to "Пуски", "cost_rub" to "₽").forEach { (k, lbl) ->
+                        val active = barMetric == k
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (active) PrimaryBlue.copy(alpha = 0.2f) else Color.Transparent)
+                                .clickable { barMetric = k }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                lbl,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (active) PrimaryBlue else Color(0xFF94A3B8)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            val activeBarDate = if (activePeriod == "day") activeBarDay?.date else null
+
+            MonthlyBarChart(
+                daily = daily,
+                metric = barMetric,
+                selectedDate = activeBarDate,
+                onSelectDay = { dateStr ->
+                    localDayDate = dateStr
+                    if (activePeriod != "day") onSelectDay(dateStr)
+                },
+                modifier = Modifier.fillMaxWidth().height(158.dp)
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SurfaceHigh.copy(alpha = 0.78f))
+                    .border(1.dp, OutlineSoft, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    IconButton(
+                        onClick = {
+                            val idx = ((activeBarIdx ?: 0) - 1).coerceAtLeast(0)
+                            daily.getOrNull(idx)?.date?.let { dateStr ->
+                                localDayDate = dateStr
+                                if (activePeriod != "day") onSelectDay(dateStr)
+                            }
+                        },
+                        enabled = (activeBarIdx ?: 0) > 0,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.ChevronLeft,
+                            contentDescription = "Предыдущий день",
+                            tint = if ((activeBarIdx ?: 0) > 0) Color.White else Color(0xFF475569),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val cur = activeBarIdx ?: -1
+                            val idx = (cur + 1).coerceAtMost(daily.lastIndex)
+                            daily.getOrNull(idx)?.date?.let { dateStr ->
+                                localDayDate = dateStr
+                                if (activePeriod != "day") onSelectDay(dateStr)
+                            }
+                        },
+                        enabled = activeBarIdx != null && activeBarIdx < daily.lastIndex,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = "Следующий день",
+                            tint = if (activeBarIdx != null && activeBarIdx < daily.lastIndex) Color.White else Color(0xFF475569),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        if (activeBarDay != null && activeBarDay.observedHours > 0.0) {
+                            Text(
+                                "${activeBarDay.label} · ${formatBurnHours(activeBarDay.burnHours)}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFE2E8F0),
+                                maxLines = 1
+                            )
+                            Text(
+                                "пусков: ${activeBarDay.starts} · ~${activeBarDay.costRub.roundToInt()} ₽",
+                                fontSize = 10.sp,
+                                color = Color(0xFF94A3B8),
+                                maxLines = 1
+                            )
+                        } else if (activeBarDay != null) {
+                            Text(
+                                "${activeBarDay.label} · Нет данных",
+                                fontSize = 12.sp,
+                                color = Color(0xFF94A3B8),
+                                maxLines = 1
+                            )
+                        } else {
+                            Text(
+                                "Проведите пальцем по полосам",
+                                fontSize = 11.sp,
+                                color = Color(0xFF64748B),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                val canOpenChart = activeBarDay != null && activeBarDay.observedHours > 0.0
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (canOpenChart) PrimaryBlue.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f))
+                        .clickable(enabled = canOpenChart) {
+                            activeBarDay?.date?.let(onOpenDayChart)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        "График",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (canOpenChart) PrimaryBlue else Color(0xFF64748B)
+                    )
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "Открыть график дня",
+                        tint = if (canOpenChart) PrimaryBlue else Color(0xFF64748B),
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthlyBarChart(
+    daily: List<PeriodStats>,
+    metric: String,
+    selectedDate: String?,
+    onSelectDay: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    fun valOf(d: PeriodStats): Double = when (metric) {
+        "starts" -> d.starts.toDouble()
+        "cost_rub" -> d.costRub
+        else -> d.burnHours
+    }
+    fun fmtVal(v: Double): String = when (metric) {
+        "starts" -> "${v.roundToInt()}"
+        "cost_rub" -> "${v.roundToInt()}₽"
+        else -> String.format("%.1fч", v)
+    }
+    val barColor = when (metric) {
+        "starts" -> PrimaryBlue.copy(alpha = 0.80f)
+        "cost_rub" -> Amber.copy(alpha = 0.82f)
+        else -> Emerald.copy(alpha = 0.80f)
+    }
+    val rawMax = daily.maxOfOrNull { valOf(it) } ?: 1.0
+    val yMax = when (metric) {
+        "starts" -> rawMax.coerceAtLeast(2.0) * 1.12
+        "cost_rub" -> rawMax.coerceAtLeast(10.0) * 1.12
+        else -> rawMax.coerceAtLeast(0.5) * 1.12
+    }
+    val latestDaily by rememberUpdatedState(daily)
+    var lastHapticIdx by remember { mutableStateOf(-1) }
+
+    Canvas(
+        modifier = modifier
+            .pointerInput(daily.size, metric) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val leftPad = 36.dp.toPx()
+                    val rightPad = 4.dp.toPx()
+                    val chartW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
+
+                    fun pickAt(x: Float, allowHaptic: Boolean) {
+                        val list = latestDaily
+                        if (list.isEmpty()) return
+                        val frac = ((x - leftPad) / chartW).coerceIn(0f, 1f)
+                        val idx = (frac * list.size).toInt().coerceIn(0, list.lastIndex)
+                        if (idx != lastHapticIdx) {
+                            lastHapticIdx = idx
+                            if (allowHaptic) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            list[idx].date?.let(onSelectDay)
+                        }
+                    }
+
+                    // Select immediately on press, then scrub smoothly across all days with haptic ticks
+                    var isScrubbing = false
+                    var moved = false
+                    do {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.pressed } ?: break
+                        val dx = ch.position.x - down.position.x
+                        val dy = ch.position.y - down.position.y
+                        if (!isScrubbing && (abs(dx) > 6f || abs(dy) > 6f)) {
+                            moved = true
+                            if (abs(dx) > abs(dy) * 0.9f) {
+                                isScrubbing = true
+                            }
+                        }
+                        if (isScrubbing) {
+                            pickAt(ch.position.x, allowHaptic = true)
+                            ch.consume()
+                        }
+                    } while (ev.changes.any { it.pressed })
+
+                    if (!moved) {
+                        val list = latestDaily
+                        if (list.isNotEmpty()) {
+                            val frac = ((down.position.x - leftPad) / chartW).coerceIn(0f, 1f)
+                            val idx = (frac * list.size).toInt().coerceIn(0, list.lastIndex)
+                            lastHapticIdx = idx
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            list[idx].date?.let(onSelectDay)
+                        }
+                    }
+                }
+            }
+    ) {
+        val leftPad = 36.dp.toPx()
+        val rightPad = 4.dp.toPx()
+        val topPad = 6.dp.toPx()
+        val bottomPad = 18.dp.toPx()
+        val chartW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
+        val chartH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+
+        val yPaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.parseColor("#94A3B8")
+            textSize = 9.sp.toPx()
+            isAntiAlias = true
+            textAlign = android.graphics.Paint.Align.LEFT
+        }
+        val xPaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.parseColor("#94A3B8")
+            textSize = 9.sp.toPx()
+            isAntiAlias = true
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+
+        // Subtle horizontal guides (0, mid, max)
+        for (i in 0..2) {
+            val frac = i / 2f
+            val y = topPad + chartH * (1f - frac)
+            drawLine(
+                color = Color.White.copy(alpha = if (i == 0) 0.14f else 0.06f),
+                start = Offset(leftPad, y),
+                end = Offset(size.width - rightPad, y),
+                strokeWidth = 1.dp.toPx()
+            )
+            if (i > 0) {
+                drawContext.canvas.nativeCanvas.drawText(
+                    fmtVal(yMax * frac),
+                    0f,
+                    y + 3.dp.toPx(),
+                    yPaint
+                )
+            }
+        }
+
+        val count = daily.size.coerceAtLeast(1)
+        val slotW = chartW / count
+        val barW = (slotW * 0.68f).coerceAtLeast(2.dp.toPx())
+        val corner = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx(), 3.dp.toPx())
+
+        daily.forEachIndexed { idx, d ->
+            val v = valOf(d)
+            val slotLeft = leftPad + slotW * idx
+            val cx = slotLeft + slotW * 0.5f
+            val x = cx - barW / 2f
+            val isSel = selectedDate != null && d.date == selectedDate
+            val hasData = d.observedHours > 0.0
+
+            // Soft full-height selection band makes the active day impossible to miss while scrubbing
+            if (isSel) {
+                drawRoundRect(
+                    color = PrimaryBlue.copy(alpha = 0.14f),
+                    topLeft = Offset(slotLeft - 1.dp.toPx(), topPad),
+                    size = Size(slotW + 2.dp.toPx(), chartH),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                )
+            }
+
+            val barH = if (v > 0.0) {
+                ((v / yMax).toFloat() * chartH).coerceIn(3.dp.toPx(), chartH)
+            } else {
+                2.dp.toPx()
+            }
+            val topY = topPad + chartH - barH
+
+            drawRoundRect(
+                color = when {
+                    isSel -> PrimaryBlue
+                    hasData && v > 0.0 -> barColor
+                    hasData -> Color.White.copy(alpha = 0.14f)
+                    else -> Color.White.copy(alpha = 0.05f)
+                },
+                topLeft = Offset(x, topY),
+                size = Size(barW, barH),
+                cornerRadius = corner
+            )
+
+            // Sparse clean day labels: 1, 5, 10, 15, 20, 25, last day (skip 30 when 31 is adjacent)
+            val dayNum = if (d.day > 0) d.day else idx + 1
+            if (dayNum == 1 || (dayNum % 5 == 0 && idx < daily.lastIndex - 1) || idx == daily.lastIndex) {
+                xPaint.color = if (isSel) android.graphics.Color.parseColor("#A8C7FA") else android.graphics.Color.parseColor("#94A3B8")
+                drawContext.canvas.nativeCanvas.drawText(
+                    dayNum.toString(),
+                    cx,
+                    topPad + chartH + 13.dp.toPx(),
+                    xPaint
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatTile(
+    label: String,
+    value: String,
+    sub: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(SurfaceHigh.copy(alpha = 0.68f))
+            .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(18.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(label, fontSize = 10.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.Medium)
+        Text(value, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = valueColor)
+        Text(sub, fontSize = 11.sp, color = Color(0xFF94A3B8))
     }
 }
 
