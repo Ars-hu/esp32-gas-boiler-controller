@@ -173,9 +173,15 @@ def public_telemetry():
             day = datetime.strptime(date_str, "%Y-%m-%d")
         except ValueError:
             return jsonify({"error": "invalid date format, use YYYY-MM-DD"}), 400
-        since = day
-        until = day + timedelta(days=1)
-        if day > now_naive:
+        # Client timezone offset in minutes east of UTC (default 180 = UTC+3 MSK)
+        try:
+            tz_offset_min = int(request.args.get("tz", 180))
+            tz_offset_min = max(-720, min(840, tz_offset_min))
+        except ValueError:
+            tz_offset_min = 180
+        since = day - timedelta(minutes=tz_offset_min)
+        until = since + timedelta(days=1)
+        if since > now_naive:
             return jsonify([])
         window_end = min(until, now_naive)
         rows = (

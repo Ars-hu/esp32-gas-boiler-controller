@@ -492,7 +492,8 @@
       const dt = new Date(y, m - 1, d);
       document.getElementById('date-label').textContent = dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' });
       renderCalendar();
-      return renderChart('/api/telemetry?date=' + dateStr + '&uniform=1');
+      const tzOffsetMin = -new Date().getTimezoneOffset();
+      return renderChart('/api/telemetry?date=' + dateStr + '&uniform=1&tz=' + tzOffsetMin);
     }
 
     function shiftDay(delta) {
