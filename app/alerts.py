@@ -1,3 +1,4 @@
+import threading
 import time
 from datetime import timedelta, timezone
 import telebot
@@ -29,12 +30,15 @@ def send_telegram_alert(app, text: str) -> None:
     if not chat_ids:
         return
 
-    bot = telebot.TeleBot(token, parse_mode="HTML")
-    for cid in chat_ids:
-        try:
-            bot.send_message(cid, text)
-        except Exception:
-            pass
+    def _deliver():
+        bot = telebot.TeleBot(token, parse_mode="HTML")
+        for cid in chat_ids:
+            try:
+                bot.send_message(cid, text)
+            except Exception:
+                pass
+
+    threading.Thread(target=_deliver, daemon=True).start()
 
 
 def check_and_send_alerts(app, cfg) -> None:

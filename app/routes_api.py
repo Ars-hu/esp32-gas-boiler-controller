@@ -1,11 +1,20 @@
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from flask import Blueprint, current_app, jsonify, request
 from flask_login import current_user, login_required, login_user, logout_user
+from sqlalchemy import text
 from .alerts import check_and_send_alerts
 from .models import AuditLog, BoilerConfig, Telemetry, User, db, utcnow
 
 api_bp = Blueprint("api", __name__, url_prefix="/api")
+
+# Short TTL cache to prevent repeated scans from concurrent browser tabs/widget polls
+_telemetry_cache: dict[tuple, tuple[float, list]] = {}
+_telemetry_cache_lock = threading.Lock()
+_CACHE_TTL_SEC = 5.0
+_MAX_CACHE_ENTRIES = 64
 
 
 def get_or_create_config() -> BoilerConfig:
@@ -140,13 +149,14 @@ def public_telemetry():
     end_str = request.args.get("end")
     date_str = request.args.get("date")
     uniform = request.args.get("uniform") == "1"
+    hours_raw = request.args.get("hours", "24")
+    tz_raw = request.args.get("tz", "180")
     now_utc = utcnow()
-    if now_utc.tzinfo is not None:
-        now_naive = now_utc.replace(tzinfo=None)
-    else:
-        now_naive = now_utc
+    now_naive = now_utc.replace(tzinfo=None) if now_utc.tzinfo is not None else now_utc
 
     is_range = False
+    hours = 24
+    tz_offset_min = 180
     if start_str and end_str:
         try:
             s_dt = datetime.fromisoformat(start_str.replace("Z", "+00:00"))
@@ -163,11 +173,9 @@ def public_telemetry():
         if window_end <= since:
             return jsonify([])
         is_range = True
-        rows = (
-            Telemetry.query.filter(Telemetry.timestamp >= since, Telemetry.timestamp <= window_end)
-            .order_by(Telemetry.timestamp.asc())
-            .all()
-        )
+        sql_end = window_end
+        end_op = "<="
+        cache_key = ("range", start_str, end_str, uniform)
     elif date_str:
         try:
             day = datetime.strptime(date_str, "%Y-%m-%d")
@@ -175,8 +183,7 @@ def public_telemetry():
             return jsonify({"error": "invalid date format, use YYYY-MM-DD"}), 400
         # Client timezone offset in minutes east of UTC (default 180 = UTC+3 MSK)
         try:
-            tz_offset_min = int(request.args.get("tz", 180))
-            tz_offset_min = max(-720, min(840, tz_offset_min))
+            tz_offset_min = max(-720, min(840, int(tz_raw)))
         except ValueError:
             tz_offset_min = 180
         since = day - timedelta(minutes=tz_offset_min)
@@ -184,51 +191,77 @@ def public_telemetry():
         if since > now_naive:
             return jsonify([])
         window_end = min(until, now_naive)
-        rows = (
-            Telemetry.query.filter(Telemetry.timestamp >= since, Telemetry.timestamp < until)
-            .order_by(Telemetry.timestamp.asc())
-            .all()
-        )
+        sql_end = until
+        end_op = "<"
+        cache_key = ("date", date_str, tz_offset_min, uniform)
     else:
-        hours = min(max(int(request.args.get("hours", 24)), 1), 168)
+        try:
+            hours = min(max(int(hours_raw), 1), 168)
+        except ValueError:
+            hours = 24
         window_end = now_naive
         since = window_end - timedelta(hours=hours)
-        rows = (
-            Telemetry.query.filter(Telemetry.timestamp >= since)
-            .order_by(Telemetry.timestamp.asc())
-            .all()
-        )
+        sql_end = window_end
+        end_op = "<="
+        cache_key = ("hours", hours, uniform)
+
+    now_mono = time.monotonic()
+    with _telemetry_cache_lock:
+        cached = _telemetry_cache.get(cache_key)
+        if cached and (now_mono - cached[0]) < _CACHE_TTL_SEC:
+            return jsonify(cached[1])
+
+    total_sec = max((window_end - since).total_seconds(), 1.0)
+    if is_range:
+        # Increase resolution smoothly when zoomed in (down to 5s ESP32 native rate)
+        num_buckets = min(300, max(24, int(total_sec // 5)))
+    elif date_str:
+        num_buckets = min(288, max(24, int(total_sec // 300)))
+    elif uniform:
+        if hours <= 6:
+            num_buckets = 240  # 1.5 min per bucket
+        elif hours <= 24:
+            num_buckets = 288  # 5 min per bucket
+        else:
+            num_buckets = 288  # 15 min per bucket for 3d
+    else:
+        num_buckets = 300
+
+    bucket_sec = total_sec / num_buckets
+    # SQLAlchemy stores naive UTC timestamps in SQLite with space separator
+    since_sql = since.strftime("%Y-%m-%d %H:%M:%S.%f")
+    end_sql = sql_end.strftime("%Y-%m-%d %H:%M:%S.%f")
 
     if uniform:
-        # Fixed uniform time buckets so the X-axis is linear and offline gaps keep their exact duration
-        total_sec = max((window_end - since).total_seconds(), 1.0)
-        if is_range:
-            # Increase resolution smoothly when zoomed in (down to 5s ESP32 native rate)
-            num_buckets = min(300, max(24, int(total_sec // 5)))
-        elif date_str:
-            num_buckets = min(288, max(24, int(total_sec // 300)))
-        else:
-            hours = min(max(int(request.args.get("hours", 24)), 1), 168)
-            if hours <= 6:
-                num_buckets = 240  # 1.5 min per bucket
-            elif hours <= 24:
-                num_buckets = 288  # 5 min per bucket
-            else:
-                num_buckets = 288  # 15 min per bucket for 3d
+        agg_sql = text(
+            f"""
+            SELECT
+                CAST((julianday(timestamp) - julianday(:since)) * 86400.0 / :bucket_sec AS INTEGER) AS b,
+                AVG(temperature) AS avg_temp,
+                AVG(boiler_on) AS on_ratio,
+                MAX(reason) AS last_reason
+            FROM telemetry
+            WHERE timestamp >= :since AND timestamp {end_op} :until
+            GROUP BY b
+            ORDER BY b ASC
+            """
+        )
+        rows = db.session.execute(
+            agg_sql,
+            {"since": since_sql, "until": end_sql, "bucket_sec": bucket_sec},
+        ).fetchall()
 
-        bucket_sec = total_sec / num_buckets
-        buckets = [[] for _ in range(num_buckets)]
-
-        for r in rows:
-            ts = r.timestamp.replace(tzinfo=None) if r.timestamp.tzinfo is not None else r.timestamp
-            idx = int((ts - since).total_seconds() / bucket_sec)
-            if 0 <= idx < num_buckets:
-                buckets[idx].append(r)
+        bucket_map = {}
+        for row in rows:
+            idx = row[0]
+            if idx is not None and 0 <= idx < num_buckets:
+                bucket_map[int(idx)] = row
 
         result = []
-        for i, bucket in enumerate(buckets):
+        for i in range(num_buckets):
             b_ts = (since + timedelta(seconds=(i + 0.5) * bucket_sec)).replace(tzinfo=timezone.utc)
-            if not bucket:
+            row = bucket_map.get(i)
+            if row is None:
                 result.append({
                     "t": b_ts.isoformat(),
                     "temp": None,
@@ -237,46 +270,58 @@ def public_telemetry():
                     "reason": "offline",
                 })
             else:
-                avg_temp = sum(r.temperature for r in bucket) / len(bucket)
-                on_ratio = sum(1 for r in bucket if r.boiler_on) / len(bucket)
-                last_r = bucket[-1]
                 result.append({
                     "t": b_ts.isoformat(),
-                    "temp": round(avg_temp, 2),
-                    "on": on_ratio >= 0.3,
+                    "temp": round(float(row[1]), 2),
+                    "on": float(row[2]) >= 0.3,
                     "offline": False,
-                    "reason": last_r.reason,
+                    "reason": row[3] or "unknown",
                 })
-        return jsonify(result)
+    else:
+        agg_sql = text(
+            f"""
+            SELECT
+                CAST((julianday(timestamp) - julianday(:since)) * 86400.0 / :bucket_sec AS INTEGER) AS b,
+                MAX(timestamp) AS last_ts,
+                AVG(temperature) AS avg_temp,
+                AVG(boiler_on) AS on_ratio,
+                MAX(reason) AS last_reason
+            FROM telemetry
+            WHERE timestamp >= :since AND timestamp {end_op} :until
+            GROUP BY b
+            ORDER BY b ASC
+            """
+        )
+        rows = db.session.execute(
+            agg_sql,
+            {"since": since_sql, "until": end_sql, "bucket_sec": bucket_sec},
+        ).fetchall()
 
-    max_points = 300
-    if len(rows) > max_points:
-        step = len(rows) / max_points
         result = []
-        for i in range(max_points):
-            start = int(i * step)
-            end = max(start + 1, int((i + 1) * step))
-            bucket = rows[start:end]
-            last_r = bucket[-1]
-            avg_temp = sum(r.temperature for r in bucket) / len(bucket)
-            any_on = (sum(1 for r in bucket if r.boiler_on) / len(bucket)) >= 0.3
+        for row in rows:
+            raw_ts = row[1]
+            if isinstance(raw_ts, str):
+                ts_iso = datetime.fromisoformat(raw_ts.replace(" ", "T")).replace(tzinfo=timezone.utc).isoformat()
+            else:
+                ts_iso = (raw_ts.replace(tzinfo=timezone.utc) if raw_ts.tzinfo is None else raw_ts).isoformat()
             result.append({
-                "t": (last_r.timestamp.replace(tzinfo=timezone.utc) if last_r.timestamp.tzinfo is None else last_r.timestamp).isoformat(),
-                "temp": round(avg_temp, 2),
-                "on": any_on,
-                "reason": last_r.reason,
+                "t": ts_iso,
+                "temp": round(float(row[2]), 2),
+                "on": float(row[3]) >= 0.3,
+                "reason": row[4] or "unknown",
             })
-        return jsonify(result)
 
-    return jsonify([
-        {
-            "t": (r.timestamp.replace(tzinfo=timezone.utc) if r.timestamp.tzinfo is None else r.timestamp).isoformat(),
-            "temp": round(r.temperature, 2),
-            "on": r.boiler_on,
-            "reason": r.reason,
-        }
-        for r in rows
-    ])
+    with _telemetry_cache_lock:
+        if len(_telemetry_cache) >= _MAX_CACHE_ENTRIES:
+            cutoff = now_mono - _CACHE_TTL_SEC
+            stale_keys = [k for k, (ts, _) in _telemetry_cache.items() if ts < cutoff]
+            for k in stale_keys:
+                _telemetry_cache.pop(k, None)
+            if len(_telemetry_cache) >= _MAX_CACHE_ENTRIES:
+                _telemetry_cache.clear()
+        _telemetry_cache[cache_key] = (now_mono, result)
+
+    return jsonify(result)
 
 
 @api_bp.route("/auth/login", methods=["POST"])
