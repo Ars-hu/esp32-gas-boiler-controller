@@ -12,14 +12,14 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <style>
     :root {
-      --m3-bg: #111318;
-      --m3-surface: #1b1d24;
-      --m3-surface-high: #262932;
+      --m3-bg: #050608;
+      --m3-surface: #0a0c0f;
+      --m3-surface-high: #16191f;
       --m3-primary: #a8c7fa;
-      --m3-on-primary: #062e6f;
+      --m3-on-primary: #0a0c0f;
       --m3-primary-container: #0842a0;
       --m3-tertiary: #f2b8b5;
-      --m3-outline: rgba(255, 255, 255, 0.09);
+      --m3-outline: rgba(255, 255, 255, 0.11);
     }
     *, body, button, input, select, textarea { font-family: 'Onest', -apple-system, BlinkMacSystemFont, sans-serif; }
     body { background: var(--m3-bg); }
@@ -30,7 +30,7 @@
       border-radius: 28px;
       transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1), background-color 0.2s ease;
     }
-    .m3-card:hover { background: #1f222b; }
+    .m3-card:hover { background: #0f1217; }
     .m3-pill {
       border-radius: 9999px;
       transition: transform 0.15s cubic-bezier(0.2, 0, 0, 1), filter 0.15s ease;
@@ -44,7 +44,7 @@
       width: 52px;
       height: 30px;
       border-radius: 9999px;
-      background: #1b1d24;
+      background: #0a0c0f;
       border: 2px solid #64748b;
       transition: background-color 0.22s cubic-bezier(0.2, 0, 0, 1), border-color 0.22s cubic-bezier(0.2, 0, 0, 1);
       flex-shrink: 0;
@@ -66,7 +66,7 @@
     input:checked + .m3-switch::after {
       width: 22px;
       height: 22px;
-      background: #062e6f;
+      background: #0a0c0f;
       transform: translateX(19px);
     }
     input:disabled + .m3-switch {
@@ -79,7 +79,7 @@
   </style>
 </head>
 <body class="text-slate-100 min-h-screen antialiased overflow-x-hidden">
-  <header class="border-b border-white/10 bg-[#111318]/80 backdrop-blur-md sticky top-0 z-10">
+  <header class="border-b border-white/[0.09] bg-[#050608]/80 backdrop-blur-md sticky top-0 z-10">
     <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
       <div class="flex items-center gap-2.5 min-w-0">
         <h1 class="font-semibold text-base sm:text-lg truncate">Газовый котёл</h1>
@@ -92,10 +92,10 @@
         {% if user.is_authenticated %}
           <span class="hidden sm:inline text-xs text-slate-400">{{ user.username }}</span>
           <form method="post" action="/logout">
-            <button class="m3-pill px-3.5 py-1.5 text-xs font-medium bg-[#262932] hover:bg-white/10 border border-white/10 text-slate-200">Выйти</button>
+            <button class="m3-pill px-3.5 py-1.5 text-xs font-medium bg-[#16191f] hover:bg-white/10 border border-white/[0.09] text-slate-200">Выйти</button>
           </form>
         {% else %}
-          <a href="/login" class="m3-pill px-4 py-1.5 text-xs font-semibold bg-[#a8c7fa] hover:bg-[#b8d2fb] text-[#062e6f]">Войти</a>
+          <a href="/login" class="m3-pill px-4 py-1.5 text-xs font-semibold bg-[#a8c7fa] hover:bg-[#b8d2fb] text-[#0a0c0f]">Войти</a>
         {% endif %}
       </div>
     </div>
@@ -103,22 +103,22 @@
 
   <main class="max-w-6xl mx-auto px-4 py-5 sm:py-6 space-y-5 sm:space-y-6">
     <!-- Offline controller banner -->
-    <div id="offline-banner" class="hidden bg-rose-500/12 border border-rose-500/30 text-rose-200 rounded-[24px] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+    <div id="offline-banner" class="hidden bg-[#f6c8cd]/10 border border-[#f6c8cd]/30 text-[#f6c8cd] rounded-[24px] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
       <div class="flex items-start sm:items-center gap-3 min-w-0">
-        <span class="w-2.5 h-2.5 mt-1.5 sm:mt-0 rounded-full bg-rose-400 animate-pulse shrink-0"></span>
+        <span class="w-2.5 h-2.5 mt-1.5 sm:mt-0 rounded-full bg-[#f6c8cd] animate-pulse shrink-0"></span>
         <div class="min-w-0">
-          <div class="text-sm font-medium text-rose-100">Нет связи с контроллером ESP32</div>
-          <div class="text-xs text-rose-300/80">Данные могут быть устаревшими — котёл работает автономно</div>
+          <div class="text-sm font-medium text-[#fdecef]">Нет связи с контроллером ESP32</div>
+          <div class="text-xs text-[#f6c8cd]/80">Данные могут быть устаревшими — котёл работает автономно</div>
         </div>
       </div>
-      <span id="last-seen-text" class="self-start sm:self-center shrink-0 px-3 py-1 rounded-full bg-rose-500/15 text-[11px] font-medium text-rose-200 tabular-nums"></span>
+      <span id="last-seen-text" class="self-start sm:self-center shrink-0 px-3 py-1 rounded-full bg-[#f6c8cd]/15 text-[11px] font-medium text-[#f6c8cd] tabular-nums"></span>
     </div>
 
     <!-- Top KPI cards -->
     <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
       <div class="m3-card p-5">
         <div class="text-xs font-medium text-slate-400 uppercase tracking-wider">Температура</div>
-        <div id="kpi-temp" class="font-display text-4xl font-bold mt-2 text-[#a8c7fa]">-- °C</div>
+        <div id="kpi-temp" class="font-display text-4xl font-bold mt-2 text-[#f8fafc]">-- °C</div>
       </div>
       <div class="m3-card p-5">
         <div class="text-xs font-medium text-slate-400 uppercase tracking-wider">Состояние котла</div>
@@ -127,7 +127,7 @@
       </div>
       <div class="m3-card p-5">
         <div class="text-xs font-medium text-slate-400 uppercase tracking-wider">Гистерезис</div>
-        <div id="kpi-hyst" class="font-display text-2xl font-bold mt-2 text-amber-300">{{ cfg.temp_min }} – {{ cfg.temp_max }} °C</div>
+        <div id="kpi-hyst" class="font-display text-2xl font-bold mt-2 text-[#fcd34d]">{{ cfg.temp_min }} – {{ cfg.temp_max }} °C</div>
         <div class="text-xs text-slate-400 mt-1">перегрев ≥ {{ cfg.overheat_limit }} °C</div>
       </div>
       <div class="m3-card p-5">
@@ -146,7 +146,7 @@
       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
         <h2 class="font-display font-semibold text-lg">График температуры</h2>
         <div class="flex flex-wrap items-center gap-2 text-xs relative">
-          <div class="inline-flex items-center bg-[#262932] rounded-full p-1 border border-white/10">
+          <div class="inline-flex items-center bg-[#16191f] rounded-full p-1 border border-white/[0.09]">
             <button onclick="shiftDay(-1)" title="Предыдущий день" class="m3-pill w-7 h-7 flex items-center justify-center hover:bg-white/10 text-slate-300 text-base leading-none">‹</button>
             <button id="date-trigger" type="button" onclick="toggleCalendar()" class="m3-pill flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-slate-200 hover:bg-white/10">
               <svg class="w-3.5 h-3.5 text-[#a8c7fa]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -156,7 +156,7 @@
             </button>
             <button onclick="shiftDay(1)" title="Следующий день" class="m3-pill w-7 h-7 flex items-center justify-center hover:bg-white/10 text-slate-300 text-base leading-none">›</button>
           </div>
-          <div class="inline-flex items-center bg-[#262932] rounded-full p-1 border border-white/10">
+          <div class="inline-flex items-center bg-[#16191f] rounded-full p-1 border border-white/[0.09]">
             <button id="btn-hrs-6" onclick="loadTelemetry(6)" class="m3-pill px-3 py-1 text-slate-300 hover:text-white font-medium">6ч</button>
             <button id="btn-hrs-24" onclick="loadTelemetry(24)" class="m3-pill px-3 py-1 bg-[#a8c7fa]/20 text-[#a8c7fa] font-medium">24ч</button>
             <button id="btn-hrs-72" onclick="loadTelemetry(72)" class="m3-pill px-3 py-1 text-slate-300 hover:text-white font-medium">3д</button>
@@ -164,17 +164,17 @@
           <button id="zoom-reset-btn" type="button" onclick="resetChartZoom()" class="hidden m3-pill px-3 py-1.5 bg-[#a8c7fa]/18 border border-[#a8c7fa]/40 text-[#a8c7fa] hover:bg-[#a8c7fa]/28 font-medium tabular-nums"></button>
 
           <!-- Custom M3 Expressive Calendar Popover -->
-          <div id="m3-calendar" class="hidden absolute right-0 top-11 z-30 w-72 bg-[#1b1d24] border border-white/10 rounded-[24px] p-4 shadow-2xl">
+          <div id="m3-calendar" class="hidden absolute right-0 top-11 z-30 w-72 bg-[#0a0c0f] border border-white/[0.09] rounded-[24px] p-4 shadow-2xl">
             <div class="flex items-center justify-between mb-3">
               <button type="button" onclick="calChangeMonth(-1)" class="m3-pill w-8 h-8 flex items-center justify-center hover:bg-white/10 text-slate-300 text-base">‹</button>
               <div id="cal-month-title" class="text-sm font-semibold text-slate-100 capitalize"></div>
               <button type="button" onclick="calChangeMonth(1)" class="m3-pill w-8 h-8 flex items-center justify-center hover:bg-white/10 text-slate-300 text-base">›</button>
             </div>
             <div class="grid grid-cols-7 text-center text-[11px] text-slate-500 mb-1.5">
-              <span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span class="text-rose-400/70">Сб</span><span class="text-rose-400/70">Вс</span>
+              <span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span class="text-[#f6c8cd]/75">Сб</span><span class="text-[#f6c8cd]/75">Вс</span>
             </div>
             <div id="cal-days" class="grid grid-cols-7 gap-1 text-center text-xs"></div>
-            <div class="flex justify-between items-center mt-3 pt-2.5 border-t border-white/10">
+            <div class="flex justify-between items-center mt-3 pt-2.5 border-t border-white/[0.09]">
               <button type="button" onclick="selectToday()" class="m3-pill px-3 py-1 text-xs font-medium bg-[#a8c7fa]/15 text-[#a8c7fa] hover:bg-[#a8c7fa]/25">Сегодня</button>
               <button type="button" onclick="closeCalendar()" class="m3-pill px-3 py-1 text-xs text-slate-400 hover:bg-white/5">Закрыть</button>
             </div>
@@ -191,11 +191,11 @@
       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div class="flex items-center gap-2.5 min-w-0">
           <h2 class="font-display font-semibold text-lg">Сводка работы</h2>
-          <button id="gas-cfg-btn" type="button" onclick="toggleGasSettings()" title="Настройки расхода и тарифа" class="m3-pill px-2.5 py-1 text-[11px] font-medium bg-[#262932] hover:bg-white/10 border border-white/10 text-slate-300 tabular-nums shrink-0">
+          <button id="gas-cfg-btn" type="button" onclick="toggleGasSettings()" title="Настройки расхода и тарифа" class="m3-pill px-2.5 py-1 text-[11px] font-medium bg-[#16191f] hover:bg-white/10 border border-white/[0.09] text-slate-300 tabular-nums shrink-0">
             <span id="gas-rate-badge">1.8 м³/ч · 7.5 ₽</span>
           </button>
         </div>
-        <div class="inline-flex items-center bg-[#262932] rounded-full p-1 border border-white/10 text-xs">
+        <div class="inline-flex items-center bg-[#16191f] rounded-full p-1 border border-white/[0.09] text-xs">
           <button type="button" id="stat-btn-last_24h" onclick="selectStatPeriod('last_24h')" class="m3-pill px-3 py-1 bg-[#a8c7fa]/20 text-[#a8c7fa] font-medium">24ч</button>
           <button type="button" id="stat-btn-day" onclick="selectStatPeriod('day')" class="m3-pill px-3 py-1 text-slate-300 hover:text-white font-medium">День</button>
           <button type="button" id="stat-btn-week" onclick="selectStatPeriod('week')" class="m3-pill px-3 py-1 text-slate-300 hover:text-white font-medium">7д</button>
@@ -203,58 +203,58 @@
         </div>
       </div>
 
-      <div id="gas-settings-panel" class="hidden mb-4 p-3.5 rounded-2xl bg-[#262932]/80 border border-white/10">
+      <div id="gas-settings-panel" class="hidden mb-4 p-3.5 rounded-2xl bg-[#16191f]/80 border border-white/[0.09]">
         <div class="flex flex-wrap items-end gap-3">
           <div class="flex-1 min-w-[130px]">
             <label class="block text-[11px] text-slate-400 mb-1">Расход котла (м³/ч)</label>
-            <input id="inp-gas-rate" type="number" step="0.1" min="0.1" max="20" value="{{ cfg.gas_m3_per_hour }}" onchange="saveGasSettings()" {% if not user.is_authenticated %}disabled{% endif %} class="w-full px-3 py-1.5 rounded-xl bg-[#1b1d24] border border-white/10 text-sm text-slate-100 outline-none focus:border-[#a8c7fa]/50">
+            <input id="inp-gas-rate" type="number" step="0.1" min="0.1" max="20" value="{{ cfg.gas_m3_per_hour }}" onchange="saveGasSettings()" {% if not user.is_authenticated %}disabled{% endif %} class="w-full px-3 py-1.5 rounded-xl bg-[#0a0c0f] border border-white/[0.09] text-sm text-slate-100 outline-none focus:border-[#a8c7fa]/50">
           </div>
           <div class="flex-1 min-w-[130px]">
             <label class="block text-[11px] text-slate-400 mb-1">Тариф газа (₽/м³)</label>
-            <input id="inp-gas-tariff" type="number" step="0.1" min="0" max="500" value="{{ cfg.gas_tariff }}" onchange="saveGasSettings()" {% if not user.is_authenticated %}disabled{% endif %} class="w-full px-3 py-1.5 rounded-xl bg-[#1b1d24] border border-white/10 text-sm text-slate-100 outline-none focus:border-[#a8c7fa]/50">
+            <input id="inp-gas-tariff" type="number" step="0.1" min="0" max="500" value="{{ cfg.gas_tariff }}" onchange="saveGasSettings()" {% if not user.is_authenticated %}disabled{% endif %} class="w-full px-3 py-1.5 rounded-xl bg-[#0a0c0f] border border-white/[0.09] text-sm text-slate-100 outline-none focus:border-[#a8c7fa]/50">
           </div>
           {% if not user.is_authenticated %}
             <span class="text-[11px] text-[#a8c7fa] pb-2">Войдите, чтобы изменить</span>
           {% else %}
-            <span id="gas-cfg-msg" class="text-[11px] text-emerald-300 pb-2"></span>
+            <span id="gas-cfg-msg" class="text-[11px] text-[#6ee798] pb-2"></span>
           {% endif %}
         </div>
       </div>
 
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-        <div class="rounded-2xl bg-[#262932]/65 border border-white/5 p-3.5 min-w-0">
+        <div class="rounded-2xl bg-[#16191f]/65 border border-white/[0.07] p-3.5 min-w-0">
           <div class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Наработка</div>
-          <div id="stat-burn" class="font-display text-xl sm:text-2xl font-bold mt-1.5 text-emerald-400 tabular-nums">--</div>
+          <div id="stat-burn" class="font-display text-xl sm:text-2xl font-bold mt-1.5 text-[#6ee798] tabular-nums">--</div>
           <div id="stat-duty" class="text-[11px] text-slate-400 mt-0.5 tabular-nums">--</div>
         </div>
-        <div class="rounded-2xl bg-[#262932]/65 border border-white/5 p-3.5 min-w-0">
+        <div class="rounded-2xl bg-[#16191f]/65 border border-white/[0.07] p-3.5 min-w-0">
           <div class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Пуски</div>
           <div id="stat-starts" class="font-display text-xl sm:text-2xl font-bold mt-1.5 text-[#a8c7fa] tabular-nums">--</div>
           <div id="stat-starts-sub" class="text-[11px] text-slate-400 mt-0.5">включений</div>
         </div>
-        <div class="rounded-2xl bg-[#262932]/65 border border-white/5 p-3.5 min-w-0">
+        <div class="rounded-2xl bg-[#16191f]/65 border border-white/[0.07] p-3.5 min-w-0">
           <div class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Расход газа</div>
-          <div id="stat-gas" class="font-display text-xl sm:text-2xl font-bold mt-1.5 text-amber-300 tabular-nums">--</div>
+          <div id="stat-gas" class="font-display text-xl sm:text-2xl font-bold mt-1.5 text-[#fcd34d] tabular-nums">--</div>
           <div class="text-[11px] text-slate-400 mt-0.5">оценка (м³)</div>
         </div>
-        <div class="rounded-2xl bg-[#262932]/65 border border-white/5 p-3.5 min-w-0">
+        <div class="rounded-2xl bg-[#16191f]/65 border border-white/[0.07] p-3.5 min-w-0">
           <div class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Стоимость</div>
           <div id="stat-cost" class="font-display text-xl sm:text-2xl font-bold mt-1.5 text-slate-100 tabular-nums">--</div>
           <div id="stat-cost-sub" class="text-[11px] text-slate-400 mt-0.5 tabular-nums">--</div>
         </div>
       </div>
 
-      <div class="pt-3 border-t border-white/5">
+      <div class="pt-3 border-t border-white/[0.07]">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div class="flex items-center gap-2 min-w-0">
-            <div class="inline-flex items-center bg-[#262932] rounded-full p-0.5 border border-white/10">
+            <div class="inline-flex items-center bg-[#16191f] rounded-full p-0.5 border border-white/[0.09]">
               <button type="button" onclick="shiftStatsMonth(-1)" title="Предыдущий месяц" class="m3-pill w-7 h-7 flex items-center justify-center hover:bg-white/10 text-slate-300 text-base leading-none">‹</button>
               <span id="stat-month-label" class="px-2.5 text-xs font-medium text-slate-200 min-w-[98px] text-center">--</span>
               <button type="button" id="stat-month-next" onclick="shiftStatsMonth(1)" title="Следующий месяц" class="m3-pill w-7 h-7 flex items-center justify-center hover:bg-white/10 text-slate-300 disabled:opacity-30 disabled:pointer-events-none text-base leading-none">›</button>
             </div>
             <span id="stat-meta" class="hidden sm:inline text-[11px] text-slate-400 truncate">Загрузка сводки...</span>
           </div>
-          <div class="inline-flex items-center bg-[#262932] rounded-full p-0.5 border border-white/10 text-[11px]">
+          <div class="inline-flex items-center bg-[#16191f] rounded-full p-0.5 border border-white/[0.09] text-[11px]">
             <button type="button" id="bar-metric-burn_hours" onclick="setBarMetric('burn_hours')" class="m3-pill px-2.5 py-1 bg-[#a8c7fa]/20 text-[#a8c7fa] font-medium">Часы</button>
             <button type="button" id="bar-metric-starts" onclick="setBarMetric('starts')" class="m3-pill px-2.5 py-1 text-slate-300 hover:text-white font-medium">Пуски</button>
             <button type="button" id="bar-metric-cost_rub" onclick="setBarMetric('cost_rub')" class="m3-pill px-2.5 py-1 text-slate-300 hover:text-white font-medium">₽</button>
@@ -264,7 +264,7 @@
         <div class="h-44">
           <canvas id="monthlyBarChart"></canvas>
         </div>
-        <div id="monthly-bar-readout" class="mt-2.5 min-h-[34px] px-3 py-1.5 rounded-xl bg-[#262932]/55 border border-white/5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-slate-400">
+        <div id="monthly-bar-readout" class="mt-2.5 min-h-[34px] px-3 py-1.5 rounded-xl bg-[#16191f]/55 border border-white/[0.07] flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-slate-400">
           <span>Нажмите на столбик дня, чтобы открыть детали и график</span>
         </div>
       </div>
@@ -283,7 +283,7 @@
         <div class="space-y-5">
           <div>
             <div class="text-xs font-medium text-slate-400 uppercase tracking-wider mb-2.5">Прямая команда (уровень 2)</div>
-            <div class="relative grid grid-cols-3 bg-[#262932]/80 p-1.5 rounded-full border border-white/5">
+            <div class="relative grid grid-cols-3 bg-[#16191f]/80 p-1.5 rounded-full border border-white/[0.07]">
               <div id="mode-slider" class="absolute top-1.5 bottom-1.5 left-1.5 w-[calc((100%-12px)/3)] rounded-full transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] bg-[#a8c7fa]/20 border border-[#a8c7fa]/40 pointer-events-none"></div>
               <button id="btn-mode-auto" {% if not user.is_authenticated %}disabled{% endif %} onclick="sendControl({manual_override:'auto'})" class="relative z-10 py-2 text-sm font-medium rounded-full transition-colors duration-200 text-slate-300">Авто</button>
               <button id="btn-mode-force_on" {% if not user.is_authenticated %}disabled{% endif %} onclick="sendControl({manual_override:'force_on'})" class="relative z-10 py-2 text-sm font-medium rounded-full transition-colors duration-200 text-slate-300">Вкл</button>
@@ -294,7 +294,7 @@
           <div class="grid grid-cols-2 gap-3">
             <div>
               <label class="block text-xs text-slate-400 mb-1.5">Мин. °C (вкл)</label>
-              <div class="flex items-center bg-[#262932] border border-white/10 rounded-2xl p-1">
+              <div class="flex items-center bg-[#16191f] border border-white/[0.09] rounded-2xl p-1">
                 <button type="button" {% if not user.is_authenticated %}disabled{% endif %} onclick="stepTemp('inp-min', -0.5)" class="m3-pill w-8 h-8 flex items-center justify-center text-slate-300 hover:bg-white/10 text-base">−</button>
                 <input id="inp-min" type="number" step="0.5" value="{{ cfg.temp_min }}" onchange="saveSettings()" {% if not user.is_authenticated %}disabled{% endif %} class="w-full bg-transparent text-center font-medium text-slate-100 outline-none">
                 <button type="button" {% if not user.is_authenticated %}disabled{% endif %} onclick="stepTemp('inp-min', 0.5)" class="m3-pill w-8 h-8 flex items-center justify-center text-slate-300 hover:bg-white/10 text-base">+</button>
@@ -302,7 +302,7 @@
             </div>
             <div>
               <label class="block text-xs text-slate-400 mb-1.5">Макс. °C (выкл)</label>
-              <div class="flex items-center bg-[#262932] border border-white/10 rounded-2xl p-1">
+              <div class="flex items-center bg-[#16191f] border border-white/[0.09] rounded-2xl p-1">
                 <button type="button" {% if not user.is_authenticated %}disabled{% endif %} onclick="stepTemp('inp-max', -0.5)" class="m3-pill w-8 h-8 flex items-center justify-center text-slate-300 hover:bg-white/10 text-base">−</button>
                 <input id="inp-max" type="number" step="0.5" value="{{ cfg.temp_max }}" onchange="saveSettings()" {% if not user.is_authenticated %}disabled{% endif %} class="w-full bg-transparent text-center font-medium text-slate-100 outline-none">
                 <button type="button" {% if not user.is_authenticated %}disabled{% endif %} onclick="stepTemp('inp-max', 0.5)" class="m3-pill w-8 h-8 flex items-center justify-center text-slate-300 hover:bg-white/10 text-base">+</button>
@@ -310,19 +310,19 @@
             </div>
           </div>
 
-          <label class="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#262932]/70 border border-white/5 {% if user.is_authenticated %}cursor-pointer hover:bg-[#262932]{% else %}cursor-not-allowed{% endif %} transition">
+          <label class="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#16191f]/70 border border-white/[0.07] {% if user.is_authenticated %}cursor-pointer hover:bg-[#16191f]{% else %}cursor-not-allowed{% endif %} transition">
             <span class="text-sm text-slate-200">Почасовой прогрев (5 мин/час)</span>
             <input id="inp-hourly" type="checkbox" onchange="saveSettings()" {% if cfg.hourly_enabled %}checked{% endif %} {% if not user.is_authenticated %}disabled{% endif %} class="sr-only">
             <span class="m3-switch" aria-hidden="true"></span>
           </label>
 
-          <label class="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#262932]/70 border border-white/5 {% if user.is_authenticated %}cursor-pointer hover:bg-[#262932]{% else %}cursor-not-allowed{% endif %} transition">
+          <label class="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#16191f]/70 border border-white/[0.07] {% if user.is_authenticated %}cursor-pointer hover:bg-[#16191f]{% else %}cursor-not-allowed{% endif %} transition">
             <span class="text-sm text-slate-200">Уведомления в Telegram</span>
             <input id="inp-alerts" type="checkbox" onchange="saveSettings()" {% if cfg.alerts_enabled %}checked{% endif %} {% if not user.is_authenticated %}disabled{% endif %} class="sr-only">
             <span class="m3-switch" aria-hidden="true"></span>
           </label>
 
-          <div id="ctrl-msg" class="text-xs text-rose-300 text-center min-h-[1rem]"></div>
+          <div id="ctrl-msg" class="text-xs text-[#f6c8cd] text-center min-h-[1rem]"></div>
         </div>
       </div>
 
@@ -334,7 +334,7 @@
         </div>
         <div class="space-y-2 max-h-72 overflow-y-auto pr-1">
           {% for log in logs %}
-            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-[#262932]/70 border border-white/5">
+            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-[#16191f]/70 border border-white/[0.07]">
               <div class="flex items-center gap-2.5 min-w-0">
                 <span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium shrink-0 {% if log.source == 'telegram' %}bg-sky-500/15 text-sky-300{% else %}bg-[#a8c7fa]/15 text-[#a8c7fa]{% endif %}">
                   {{ 'TG' if log.source == 'telegram' else 'Web' }}
@@ -500,10 +500,10 @@
     async function refreshStatus() {
       const r = await fetch('/api/status');
       const d = await r.json();
-      document.getElementById('online-dot').className = 'w-2 h-2 rounded-full shrink-0 ' + (d.online ? 'bg-emerald-400' : 'bg-rose-400');
+      document.getElementById('online-dot').className = 'w-2 h-2 rounded-full shrink-0 ' + (d.online ? 'bg-[#6ee798]' : 'bg-[#f6c8cd]');
       document.getElementById('online-text').textContent = d.online ? 'Онлайн' : 'Оффлайн';
       document.getElementById('online-pill').className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 ' +
-        (d.online ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300');
+        (d.online ? 'bg-[#6ee798]/15 text-[#6ee798]' : 'bg-[#f6c8cd]/15 text-[#f6c8cd]');
       const banner = document.getElementById('offline-banner');
       if (d.online) {
         banner.classList.add('hidden');
@@ -513,18 +513,23 @@
           ? ('Сигнал: ' + new Date(d.last_seen).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))
           : 'Сигнала не было';
       }
-      document.getElementById('kpi-temp').textContent = d.last_temp !== null ? d.last_temp.toFixed(1) + ' °C' : '-- °C';
+      if (d.last_temp !== null) {
+        const parts = d.last_temp.toFixed(1).split('.');
+        document.getElementById('kpi-temp').innerHTML = `${parts[0]}<span class="text-2xl font-normal text-slate-300">.${parts[1]}°</span>`;
+      } else {
+        document.getElementById('kpi-temp').textContent = '--°';
+      }
       const st = document.getElementById('kpi-state');
       st.textContent = d.boiler_on ? 'ВКЛЮЧЁН' : 'ВЫКЛЮЧЕН';
-      st.className = 'font-display text-2xl font-bold mt-2 ' + (d.boiler_on ? 'text-emerald-400' : 'text-slate-400');
+      st.className = 'font-display text-2xl font-bold mt-2 ' + (d.boiler_on ? 'text-[#6ee798]' : 'text-slate-400');
 
       const rLabel = REASON_LABELS[d.active_reason] || d.active_reason;
       const mLabel = MODE_LABELS[d.manual_override] || d.manual_override;
       const reasonEl = document.getElementById('kpi-reason');
       reasonEl.textContent = `${rLabel} • ${mLabel}`;
       reasonEl.className = 'inline-flex items-center mt-2.5 px-3 py-1 rounded-full text-xs font-medium ' +
-        (d.active_reason === 'overheat' ? 'bg-rose-500/20 text-rose-300' :
-         d.boiler_on ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/10 text-slate-300');
+        (d.active_reason === 'overheat' ? 'bg-[#f6c8cd]/18 text-[#f6c8cd]' :
+         d.boiler_on ? 'bg-[#6ee798]/15 text-[#6ee798]' : 'bg-white/10 text-slate-300');
 
       document.getElementById('kpi-hyst').textContent = d.temp_min + ' – ' + d.temp_max + ' °C';
       updateModeSelector(d.manual_override);
@@ -537,15 +542,15 @@
       slider.style.transform = `translateX(${idx * 100}%)`;
       const styles = [
         'bg-[#a8c7fa]/20 border-[#a8c7fa]/40',
-        'bg-emerald-500/20 border-emerald-400/40',
-        'bg-rose-500/20 border-rose-400/40'
+        'bg-[#6ee798]/18 border-[#6ee798]/45',
+        'bg-[#f6c8cd]/18 border-[#f6c8cd]/45'
       ];
       slider.className = 'absolute top-1.5 bottom-1.5 left-1.5 w-[calc((100%-12px)/3)] rounded-full transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] border pointer-events-none ' + styles[idx];
 
       ['auto', 'force_on', 'force_off'].forEach((m, i) => {
         const btn = document.getElementById('btn-mode-' + m);
         if (!btn) return;
-        const activeColors = ['text-[#a8c7fa]', 'text-emerald-300', 'text-rose-300'];
+        const activeColors = ['text-[#a8c7fa]', 'text-[#6ee798]', 'text-[#f6c8cd]'];
         btn.className = 'relative z-10 py-2 text-sm font-medium rounded-full transition-colors duration-200 ' +
           (m === mode ? activeColors[i] : 'text-slate-400 hover:text-slate-200');
       });
@@ -595,6 +600,14 @@
         chart.data.datasets[1].data = states;
         chart.data.datasets[2].data = gaps;
         chart.options.scales.x.ticks.maxTicksLimit = xMaxTicks;
+        const validT = temps.filter(v => v !== null);
+        const rising = validT.length >= 2 && validT[validT.length - 1] >= validT[0];
+        const anyOn = rows.length > 0 && rows[rows.length - 1].on;
+        const accentHex = (rising || anyOn) ? '#6ee798' : '#f6c8cd';
+        chart._accentRgb = (rising || anyOn) ? '110, 231, 152' : '246, 200, 205';
+        chart.data.datasets[0].borderColor = accentHex;
+        chart.data.datasets[0].pointBackgroundColor = accentHex;
+        chart.data.datasets[0].pointHoverBackgroundColor = accentHex;
         chart.update('none');
         return;
       }
@@ -657,6 +670,45 @@
               ctx.stroke();
             }
           }
+          // Widget-style dashed baseline (first valid temp) + glowing terminal dot
+          const tempMeta = c.getDatasetMeta(0);
+          if (tempMeta && !tempMeta.hidden) {
+            const d0 = c.data.datasets[0].data || [];
+            let firstVal = null;
+            let lastIdx = -1;
+            for (let i = 0; i < d0.length; i++) {
+              if (d0[i] !== null && d0[i] !== undefined) {
+                if (firstVal === null) firstVal = d0[i];
+                lastIdx = i;
+              }
+            }
+            if (firstVal !== null && lastIdx >= 0) {
+              const baseY = y.getPixelForValue(firstVal);
+              if (baseY >= chartArea.top && baseY <= chartArea.bottom) {
+                ctx.save();
+                ctx.setLineDash([5, 5]);
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                ctx.moveTo(chartArea.left, baseY);
+                ctx.lineTo(chartArea.right, baseY);
+                ctx.stroke();
+                ctx.restore();
+              }
+              const pt = tempMeta.data[lastIdx];
+              if (pt) {
+                const rgb = c._accentRgb || '110, 231, 152';
+                ctx.fillStyle = `rgba(${rgb}, 0.28)`;
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, 7.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = `rgb(${rgb})`;
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, 4, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
+          }
           ctx.restore();
         }
       };
@@ -670,8 +722,16 @@
             {
               label: 'Температура',
               data: temps,
-              borderColor: '#a8c7fa',
-              backgroundColor: 'rgba(168, 199, 250, 0.14)',
+              borderColor: '#6ee798',
+              backgroundColor: (c) => {
+                const { ctx, chartArea } = c.chart;
+                if (!chartArea) return 'rgba(110, 231, 152, 0.18)';
+                const col = c.chart._accentRgb || '110, 231, 152';
+                const g = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+                g.addColorStop(0, `rgba(${col}, 0.34)`);
+                g.addColorStop(1, `rgba(${col}, 0.0)`);
+                return g;
+              },
               borderWidth: 2.5,
               fill: true,
               spanGaps: false,
@@ -686,8 +746,8 @@
                 return (leftNull && rightNull) ? 2.5 : 0;
               },
               pointHoverRadius: 5,
-              pointHoverBackgroundColor: '#a8c7fa',
-              pointBackgroundColor: '#a8c7fa',
+              pointHoverBackgroundColor: '#6ee798',
+              pointBackgroundColor: '#6ee798',
               yAxisID: 'y',
               order: 1
             },
@@ -695,7 +755,7 @@
               label: 'Нагрев',
               data: states,
               borderColor: 'transparent',
-              backgroundColor: 'rgba(52, 211, 153, 0.22)',
+              backgroundColor: 'rgba(110, 231, 152, 0.14)',
               borderWidth: 0,
               stepped: 'middle',
               fill: true,
@@ -708,7 +768,7 @@
               label: 'Нет связи',
               data: gaps,
               borderColor: 'transparent',
-              backgroundColor: 'rgba(251, 113, 133, 0.30)',
+              backgroundColor: 'rgba(246, 200, 205, 0.22)',
               borderWidth: 0,
               stepped: 'middle',
               fill: true,
@@ -745,7 +805,7 @@
               labels: { color: '#cbd5e1', boxWidth: 12, usePointStyle: true, pointStyle: 'circle', font: { size: 11, family: 'Onest' } }
             },
             tooltip: {
-              backgroundColor: 'rgba(27, 29, 36, 0.96)',
+              backgroundColor: 'rgba(10, 12, 15, 0.96)',
               titleColor: '#a8c7fa',
               titleFont: { size: 12, weight: '600', family: 'Onest' },
               bodyColor: '#f1f5f9',
@@ -786,8 +846,17 @@
           }
         }
       });
+      const validT0 = temps.filter(v => v !== null);
+      const rising0 = validT0.length >= 2 && validT0[validT0.length - 1] >= validT0[0];
+      const anyOn0 = rows.length > 0 && rows[rows.length - 1].on;
+      const accent0 = (rising0 || anyOn0) ? '#6ee798' : '#f6c8cd';
+      chart._accentRgb = (rising0 || anyOn0) ? '110, 231, 152' : '246, 200, 205';
+      chart.data.datasets[0].borderColor = accent0;
+      chart.data.datasets[0].pointBackgroundColor = accent0;
+      chart.data.datasets[0].pointHoverBackgroundColor = accent0;
       chart._rows = rows;
       chart._fullTimes = fullTimes;
+      chart.update('none');
       bindTempChartZoom();
     }
 
@@ -883,7 +952,7 @@
         const isSelected = dStr === selectedDateStr;
         const isToday = dStr === todayStr;
         btn.className = 'm3-pill w-8 h-8 mx-auto flex items-center justify-center text-xs font-medium ' +
-          (isSelected ? 'bg-[#a8c7fa] text-[#062e6f] font-semibold' :
+          (isSelected ? 'bg-[#a8c7fa] text-[#0a0c0f] font-semibold' :
            isToday ? 'border border-[#a8c7fa]/60 text-[#a8c7fa] hover:bg-white/10' :
            'text-slate-300 hover:bg-white/10');
         btn.onclick = () => { loadTelemetryByDate(dStr); closeCalendar(); };
@@ -1000,7 +1069,7 @@
       const d = await r.json();
       if (msg) {
         msg.textContent = r.ok ? 'Сохранено' : (d.error || 'Ошибка');
-        msg.className = 'text-[11px] pb-2 ' + (r.ok ? 'text-emerald-300' : 'text-rose-300');
+        msg.className = 'text-[11px] pb-2 ' + (r.ok ? 'text-[#6ee798]' : 'text-[#f6c8cd]');
       }
       if (r.ok) refreshStats(selectedDateStr, selectedStatsMonth);
     }
@@ -1033,9 +1102,9 @@
       el.innerHTML = `
         <div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
           <span class="font-semibold text-[#a8c7fa] tabular-nums">${dayObj.label}</span>
-          <span class="text-emerald-400 font-medium tabular-nums">${formatBurnDuration(dayObj.burn_hours)} (${dayObj.duty_pct.toFixed(1)}%)</span>
+          <span class="text-[#6ee798] font-medium tabular-nums">${formatBurnDuration(dayObj.burn_hours)} (${dayObj.duty_pct.toFixed(1)}%)</span>
           <span class="text-slate-300 tabular-nums">пусков: ${dayObj.starts}</span>
-          <span class="text-amber-300 tabular-nums">~${dayObj.gas_m3.toFixed(2)} м³</span>
+          <span class="text-[#fcd34d] tabular-nums">~${dayObj.gas_m3.toFixed(2)} м³</span>
           <span class="text-slate-100 font-medium tabular-nums">~${Math.round(dayObj.cost_rub)} ₽</span>
           ${avgPart}
         </div>
@@ -1049,9 +1118,9 @@
       const values = daily.map(d => d[activeBarMetric] || 0);
       const selectedDayDate = activeStatPeriod === 'day' ? statsData.selected_date : null;
       const metricCfg = {
-        burn_hours: { label: 'Наработка', color: 'rgba(52, 211, 153, 0.78)', hover: 'rgba(52, 211, 153, 1)', fmt: v => `${Number(v).toFixed(1)} ч` },
+        burn_hours: { label: 'Наработка', color: 'rgba(110, 231, 152, 0.85)', hover: '#6ee798', fmt: v => `${Number(v).toFixed(1)} ч` },
         starts: { label: 'Пуски', color: 'rgba(168, 199, 250, 0.78)', hover: 'rgba(168, 199, 250, 1)', fmt: v => `${Math.round(v)}` },
-        cost_rub: { label: 'Стоимость', color: 'rgba(252, 211, 77, 0.78)', hover: 'rgba(252, 211, 77, 1)', fmt: v => `${Math.round(v)} ₽` }
+        cost_rub: { label: 'Стоимость', color: 'rgba(252, 211, 77, 0.88)', hover: 'rgba(252, 211, 77, 1)', fmt: v => `${Math.round(v)} ₽` }
       }[activeBarMetric];
 
       const bgColors = daily.map(d => {
