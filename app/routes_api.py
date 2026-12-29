@@ -16,6 +16,10 @@ _telemetry_cache_lock = threading.Lock()
 _CACHE_TTL_SEC = 5.0
 _MAX_CACHE_ENTRIES = 64
 
+_stats_cache: dict[tuple, tuple[float, dict]] = {}
+_stats_cache_lock = threading.Lock()
+_STATS_CACHE_TTL_SEC = 15.0
+
 
 def get_or_create_config() -> BoilerConfig:
     cfg = BoilerConfig.query.first()
@@ -106,6 +110,8 @@ def esp_sync():
         "hourly_enabled": cfg.hourly_enabled,
         "hourly_minutes": cfg.hourly_minutes,
         "alerts_enabled": cfg.alerts_enabled,
+        "gas_m3_per_hour": cfg.gas_m3_per_hour,
+        "gas_tariff": cfg.gas_tariff,
         "manual_override": cfg.manual_override,
         "server_time": int(now.timestamp()),
     })
@@ -135,6 +141,8 @@ def public_status():
         "hourly_enabled": cfg.hourly_enabled,
         "hourly_minutes": cfg.hourly_minutes,
         "alerts_enabled": cfg.alerts_enabled,
+        "gas_m3_per_hour": cfg.gas_m3_per_hour,
+        "gas_tariff": cfg.gas_tariff,
         "manual_override": cfg.manual_override,
         "last_seen": (cfg.last_seen.replace(tzinfo=timezone.utc) if cfg.last_seen.tzinfo is None else cfg.last_seen).isoformat() if cfg.last_seen else None,
         "updated_by": cfg.updated_by,
@@ -324,6 +332,164 @@ def public_telemetry():
     return jsonify(result)
 
 
+def _summarize_minutes(minutes: list[tuple], start_m: int, end_m: int, gas_rate: float, gas_tariff: float, label: str) -> dict:
+    """Summarize pre-aggregated 1-minute buckets (epoch_min, avg_temp, on_flag) over [start_m, end_m]."""
+    obs = 0
+    on_mins = 0
+    starts = 0
+    temp_sum = 0.0
+    temp_min = None
+    temp_max = None
+    prev_m = None
+    prev_on = None
+
+    for m, avg_temp, on_flag in minutes:
+        if m < start_m or m > end_m:
+            continue
+        obs += 1
+        temp_sum += avg_temp
+        if temp_min is None or avg_temp < temp_min:
+            temp_min = avg_temp
+        if temp_max is None or avg_temp > temp_max:
+            temp_max = avg_temp
+        if on_flag:
+            on_mins += 1
+            # Only count a real 0 -> 1 transition across contiguous observations (gap <= 10 min)
+            if prev_on is False and prev_m is not None and (m - prev_m) <= 10:
+                starts += 1
+        prev_m = m
+        prev_on = on_flag
+
+    burn_hours = on_mins / 60.0
+    observed_hours = obs / 60.0
+    duty_pct = (on_mins / obs * 100.0) if obs > 0 else 0.0
+    gas_m3 = burn_hours * gas_rate
+    cost_rub = gas_m3 * gas_tariff
+    return {
+        "label": label,
+        "burn_hours": round(burn_hours, 2),
+        "observed_hours": round(observed_hours, 1),
+        "duty_pct": round(duty_pct, 1),
+        "starts": starts,
+        "avg_temp": round(temp_sum / obs, 1) if obs > 0 else None,
+        "min_temp": round(temp_min, 1) if temp_min is not None else None,
+        "max_temp": round(temp_max, 1) if temp_max is not None else None,
+        "gas_m3": round(gas_m3, 2),
+        "cost_rub": round(cost_rub, 1),
+    }
+
+
+@api_bp.route("/stats", methods=["GET"])
+def public_stats():
+    """Public runtime & estimated gas summary for 24h, day, 7d, calendar month, and 7-day daily bars."""
+    cfg = get_or_create_config()
+    gas_rate = float(cfg.gas_m3_per_hour)
+    gas_tariff = float(cfg.gas_tariff)
+
+    try:
+        tz_offset_min = max(-720, min(840, int(request.args.get("tz", 180))))
+    except ValueError:
+        tz_offset_min = 180
+    date_str = request.args.get("date")
+
+    now_utc = utcnow()
+    now_naive = now_utc.replace(tzinfo=None) if now_utc.tzinfo is not None else now_utc
+    now_local = now_naive + timedelta(minutes=tz_offset_min)
+
+    if date_str:
+        try:
+            day_local = datetime.strptime(date_str, "%Y-%m-%d")
+        except ValueError:
+            return jsonify({"error": "invalid date format, use YYYY-MM-DD"}), 400
+    else:
+        day_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+        date_str = day_local.strftime("%Y-%m-%d")
+
+    cache_key = (date_str, tz_offset_min, round(gas_rate, 2), round(gas_tariff, 2))
+    now_mono = time.monotonic()
+    with _stats_cache_lock:
+        cached = _stats_cache.get(cache_key)
+        if cached and (now_mono - cached[0]) < _STATS_CACHE_TTL_SEC:
+            return jsonify(cached[1])
+
+    today_local_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    month_local_start = today_local_start.replace(day=1)
+    week_utc_start = now_naive - timedelta(days=7)
+    day_utc_start = day_local - timedelta(minutes=tz_offset_min)
+    day_utc_end = day_utc_start + timedelta(days=1)
+    month_utc_start = month_local_start - timedelta(minutes=tz_offset_min)
+    seven_days_local_start = today_local_start - timedelta(days=6)
+    seven_days_utc_start = seven_days_local_start - timedelta(minutes=tz_offset_min)
+
+    query_start = min(week_utc_start, month_utc_start, day_utc_start, seven_days_utc_start)
+    query_end = max(now_naive, day_utc_end)
+
+    start_sql = query_start.strftime("%Y-%m-%d %H:%M:%S.%f")
+    end_sql = query_end.strftime("%Y-%m-%d %H:%M:%S.%f")
+
+    rows = db.session.execute(
+        text(
+            """
+            SELECT
+                CAST(strftime('%s', strftime('%Y-%m-%d %H:%M:00', timestamp)) AS INTEGER) / 60 AS epoch_min,
+                AVG(temperature) AS avg_temp,
+                AVG(boiler_on) AS on_ratio
+            FROM telemetry
+            WHERE timestamp >= :start AND timestamp <= :end
+            GROUP BY epoch_min
+            ORDER BY epoch_min ASC
+            """
+        ),
+        {"start": start_sql, "end": end_sql},
+    ).fetchall()
+
+    # Keep boolean flag using 0.5 threshold so unbiased burn durations match retention compaction
+    minutes = [(int(r[0]), float(r[1]), float(r[2]) >= 0.5) for r in rows if r[0] is not None]
+
+    def to_epoch_min(dt_naive_utc: datetime) -> int:
+        return int(dt_naive_utc.replace(tzinfo=timezone.utc).timestamp()) // 60
+
+    now_m = to_epoch_min(now_naive)
+    day_start_m = to_epoch_min(day_utc_start)
+    day_end_m = to_epoch_min(day_utc_end) - 1
+    week_start_m = to_epoch_min(week_utc_start)
+    month_start_m = to_epoch_min(month_utc_start)
+
+    month_names = [
+        "", "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+        "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
+    ]
+    day_label = "Сегодня" if day_local.date() == now_local.date() else day_local.strftime("%d.%m")
+
+    daily = []
+    for i in range(7):
+        d_local = seven_days_local_start + timedelta(days=i)
+        d_utc_s = d_local - timedelta(minutes=tz_offset_min)
+        d_s_m = to_epoch_min(d_utc_s)
+        d_e_m = d_s_m + 1439
+        s = _summarize_minutes(minutes, d_s_m, d_e_m, gas_rate, gas_tariff, d_local.strftime("%d.%m"))
+        s["date"] = d_local.strftime("%Y-%m-%d")
+        daily.append(s)
+
+    payload = {
+        "gas_m3_per_hour": gas_rate,
+        "gas_tariff": gas_tariff,
+        "selected_date": date_str,
+        "last_24h": _summarize_minutes(minutes, now_m - 1439, now_m, gas_rate, gas_tariff, "За 24 ч"),
+        "day": _summarize_minutes(minutes, day_start_m, day_end_m, gas_rate, gas_tariff, day_label),
+        "week": _summarize_minutes(minutes, week_start_m, now_m, gas_rate, gas_tariff, "7 дней"),
+        "month": _summarize_minutes(minutes, month_start_m, now_m, gas_rate, gas_tariff, month_names[now_local.month]),
+        "daily": daily,
+    }
+
+    with _stats_cache_lock:
+        if len(_stats_cache) >= _MAX_CACHE_ENTRIES:
+            _stats_cache.clear()
+        _stats_cache[cache_key] = (now_mono, payload)
+
+    return jsonify(payload)
+
+
 @api_bp.route("/auth/login", methods=["POST"])
 def api_login():
     data = request.get_json(silent=True) or {}
@@ -374,6 +540,24 @@ def update_control():
     if "alerts_enabled" in data:
         cfg.alerts_enabled = bool(data["alerts_enabled"])
         changes.append(f"alerts_enabled={cfg.alerts_enabled}")
+
+    if "gas_m3_per_hour" in data:
+        rate = float(data["gas_m3_per_hour"])
+        if rate < 0.1 or rate > 20.0:
+            return jsonify({"error": "invalid gas_m3_per_hour (0.1 .. 20)"}), 400
+        cfg.gas_m3_per_hour = round(rate, 2)
+        db.session.commit()
+        with _stats_cache_lock:
+            _stats_cache.clear()
+
+    if "gas_tariff" in data:
+        tariff = float(data["gas_tariff"])
+        if tariff < 0.0 or tariff > 500.0:
+            return jsonify({"error": "invalid gas_tariff (0 .. 500)"}), 400
+        cfg.gas_tariff = round(tariff, 2)
+        db.session.commit()
+        with _stats_cache_lock:
+            _stats_cache.clear()
 
     if changes:
         cfg.updated_by = current_user.username

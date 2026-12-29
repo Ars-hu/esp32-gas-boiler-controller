@@ -185,6 +185,73 @@
       </div>
     </div>
 
+    <!-- Runtime & gas consumption summary -->
+    <div class="m3-card p-4 sm:p-5 min-w-0">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <h2 class="font-display font-semibold text-lg">Сводка работы</h2>
+          <button id="gas-cfg-btn" type="button" onclick="toggleGasSettings()" title="Настройки расхода и тарифа" class="m3-pill px-2.5 py-1 text-[11px] font-medium bg-[#262932] hover:bg-white/10 border border-white/10 text-slate-300 tabular-nums shrink-0">
+            <span id="gas-rate-badge">1.8 м³/ч · 7.5 ₽</span>
+          </button>
+        </div>
+        <div class="inline-flex items-center bg-[#262932] rounded-full p-1 border border-white/10 text-xs">
+          <button type="button" id="stat-btn-last_24h" onclick="selectStatPeriod('last_24h')" class="m3-pill px-3 py-1 bg-[#a8c7fa]/20 text-[#a8c7fa] font-medium">24ч</button>
+          <button type="button" id="stat-btn-day" onclick="selectStatPeriod('day')" class="m3-pill px-3 py-1 text-slate-300 hover:text-white font-medium">День</button>
+          <button type="button" id="stat-btn-week" onclick="selectStatPeriod('week')" class="m3-pill px-3 py-1 text-slate-300 hover:text-white font-medium">7д</button>
+          <button type="button" id="stat-btn-month" onclick="selectStatPeriod('month')" class="m3-pill px-3 py-1 text-slate-300 hover:text-white font-medium">Месяц</button>
+        </div>
+      </div>
+
+      <div id="gas-settings-panel" class="hidden mb-4 p-3.5 rounded-2xl bg-[#262932]/80 border border-white/10">
+        <div class="flex flex-wrap items-end gap-3">
+          <div class="flex-1 min-w-[130px]">
+            <label class="block text-[11px] text-slate-400 mb-1">Расход котла (м³/ч)</label>
+            <input id="inp-gas-rate" type="number" step="0.1" min="0.1" max="20" value="{{ cfg.gas_m3_per_hour }}" onchange="saveGasSettings()" {% if not user.is_authenticated %}disabled{% endif %} class="w-full px-3 py-1.5 rounded-xl bg-[#1b1d24] border border-white/10 text-sm text-slate-100 outline-none focus:border-[#a8c7fa]/50">
+          </div>
+          <div class="flex-1 min-w-[130px]">
+            <label class="block text-[11px] text-slate-400 mb-1">Тариф газа (₽/м³)</label>
+            <input id="inp-gas-tariff" type="number" step="0.1" min="0" max="500" value="{{ cfg.gas_tariff }}" onchange="saveGasSettings()" {% if not user.is_authenticated %}disabled{% endif %} class="w-full px-3 py-1.5 rounded-xl bg-[#1b1d24] border border-white/10 text-sm text-slate-100 outline-none focus:border-[#a8c7fa]/50">
+          </div>
+          {% if not user.is_authenticated %}
+            <span class="text-[11px] text-[#a8c7fa] pb-2">Войдите, чтобы изменить</span>
+          {% else %}
+            <span id="gas-cfg-msg" class="text-[11px] text-emerald-300 pb-2"></span>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+        <div class="rounded-2xl bg-[#262932]/65 border border-white/5 p-3.5 min-w-0">
+          <div class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Наработка</div>
+          <div id="stat-burn" class="font-display text-xl sm:text-2xl font-bold mt-1.5 text-emerald-400 tabular-nums">--</div>
+          <div id="stat-duty" class="text-[11px] text-slate-400 mt-0.5 tabular-nums">--</div>
+        </div>
+        <div class="rounded-2xl bg-[#262932]/65 border border-white/5 p-3.5 min-w-0">
+          <div class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Пуски</div>
+          <div id="stat-starts" class="font-display text-xl sm:text-2xl font-bold mt-1.5 text-[#a8c7fa] tabular-nums">--</div>
+          <div id="stat-starts-sub" class="text-[11px] text-slate-400 mt-0.5">включений</div>
+        </div>
+        <div class="rounded-2xl bg-[#262932]/65 border border-white/5 p-3.5 min-w-0">
+          <div class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Расход газа</div>
+          <div id="stat-gas" class="font-display text-xl sm:text-2xl font-bold mt-1.5 text-amber-300 tabular-nums">--</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">оценка (м³)</div>
+        </div>
+        <div class="rounded-2xl bg-[#262932]/65 border border-white/5 p-3.5 min-w-0">
+          <div class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Стоимость</div>
+          <div id="stat-cost" class="font-display text-xl sm:text-2xl font-bold mt-1.5 text-slate-100 tabular-nums">--</div>
+          <div id="stat-cost-sub" class="text-[11px] text-slate-400 mt-0.5 tabular-nums">--</div>
+        </div>
+      </div>
+
+      <div class="pt-3 border-t border-white/5">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 mb-2.5">
+          <span id="stat-meta">Загрузка сводки...</span>
+          <span class="text-slate-500">Последние 7 дней (нажмите на день)</span>
+        </div>
+        <div id="stat-daily-bars" class="grid grid-cols-7 gap-2 items-end h-20"></div>
+      </div>
+    </div>
+
     <!-- Controls (Auth required) -->
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
       <div class="m3-card p-4 sm:p-6 min-w-0 {% if not user.is_authenticated %}opacity-60{% endif %}">
@@ -582,6 +649,7 @@
       selectedDateStr = null;
       document.getElementById('date-label').textContent = 'Выбрать дату';
       setHourPillActive(hours);
+      refreshStats();
       return renderChart('/api/telemetry?hours=' + hours + '&uniform=1');
     }
 
@@ -596,6 +664,7 @@
       document.getElementById('date-label').textContent = dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' });
       renderCalendar();
       const tzOffsetMin = -new Date().getTimezoneOffset();
+      refreshStats(dateStr);
       return renderChart('/api/telemetry?date=' + dateStr + '&uniform=1&tz=' + tzOffsetMin);
     }
 
@@ -705,10 +774,117 @@
       }
     });
 
+    let statsData = null;
+    let activeStatPeriod = 'last_24h';
+
+    function formatBurnDuration(hours) {
+      const totalMins = Math.round((hours || 0) * 60);
+      const h = Math.floor(totalMins / 60);
+      const m = totalMins % 60;
+      if (h === 0) return `${m} мин`;
+      return `${h} ч ${String(m).padStart(2, '0')} м`;
+    }
+
+    function selectStatPeriod(period) {
+      activeStatPeriod = period;
+      ['last_24h', 'day', 'week', 'month'].forEach(p => {
+        const b = document.getElementById('stat-btn-' + p);
+        if (!b) return;
+        b.className = 'm3-pill px-3 py-1 font-medium ' +
+          (p === period ? 'bg-[#a8c7fa]/20 text-[#a8c7fa]' : 'text-slate-300 hover:text-white');
+      });
+      renderStats();
+    }
+
+    function toggleGasSettings() {
+      document.getElementById('gas-settings-panel').classList.toggle('hidden');
+    }
+
+    async function saveGasSettings() {
+      const rate = parseFloat(document.getElementById('inp-gas-rate').value);
+      const tariff = parseFloat(document.getElementById('inp-gas-tariff').value);
+      const msg = document.getElementById('gas-cfg-msg');
+      const r = await fetch('/api/control', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ gas_m3_per_hour: rate, gas_tariff: tariff })
+      });
+      const d = await r.json();
+      if (msg) {
+        msg.textContent = r.ok ? 'Сохранено' : (d.error || 'Ошибка');
+        msg.className = 'text-[11px] pb-2 ' + (r.ok ? 'text-emerald-300' : 'text-rose-300');
+      }
+      if (r.ok) refreshStats(selectedDateStr);
+    }
+
+    async function refreshStats(dateStr = selectedDateStr) {
+      const tzOffsetMin = -new Date().getTimezoneOffset();
+      let url = '/api/stats?tz=' + tzOffsetMin;
+      if (dateStr) url += '&date=' + encodeURIComponent(dateStr);
+      const r = await fetch(url);
+      if (!r.ok) return;
+      statsData = await r.json();
+      renderStats();
+    }
+
+    function renderStats() {
+      if (!statsData) return;
+      const rate = statsData.gas_m3_per_hour;
+      const tariff = statsData.gas_tariff;
+      document.getElementById('gas-rate-badge').textContent = `${rate} м³/ч · ${tariff} ₽`;
+      const dayBtn = document.getElementById('stat-btn-day');
+      if (dayBtn && statsData.day) dayBtn.textContent = statsData.day.label;
+      const monthBtn = document.getElementById('stat-btn-month');
+      if (monthBtn && statsData.month) monthBtn.textContent = statsData.month.label;
+
+      const s = statsData[activeStatPeriod];
+      if (!s) return;
+      document.getElementById('stat-burn').textContent = formatBurnDuration(s.burn_hours);
+      document.getElementById('stat-duty').textContent = `${s.duty_pct.toFixed(1)}% времени`;
+      document.getElementById('stat-starts').textContent = s.starts;
+      document.getElementById('stat-gas').textContent = `~${s.gas_m3.toFixed(2)} м³`;
+      document.getElementById('stat-cost').textContent = `~${Math.round(s.cost_rub)} ₽`;
+      document.getElementById('stat-cost-sub').textContent = `${s.cost_rub.toFixed(1)} ₽ расчёт`;
+
+      const tempText = s.avg_temp !== null
+        ? `Средняя ${s.avg_temp.toFixed(1)} °C (${s.min_temp.toFixed(1)}–${s.max_temp.toFixed(1)}°)`
+        : 'Нет данных о температуре';
+      const cov = s.observed_hours >= 48
+        ? `${(s.observed_hours / 24).toFixed(1)} дн.`
+        : `${s.observed_hours.toFixed(1)} ч`;
+      document.getElementById('stat-meta').textContent = `${s.label} · ${tempText} · охват ${cov}`;
+
+      const bars = document.getElementById('stat-daily-bars');
+      const daily = statsData.daily || [];
+      const maxH = Math.max(0.5, ...daily.map(d => d.burn_hours));
+      bars.innerHTML = '';
+      daily.forEach(d => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.title = `${d.label}: ${formatBurnDuration(d.burn_hours)}, пусков: ${d.starts}, ~${Math.round(d.cost_rub)} ₽`;
+        btn.onclick = () => {
+          loadTelemetryByDate(d.date);
+          selectStatPeriod('day');
+        };
+        const isSel = activeStatPeriod === 'day' && d.date === statsData.selected_date;
+        const pct = Math.max(d.burn_hours > 0 ? 12 : 4, Math.round((d.burn_hours / maxH) * 100));
+        btn.className = 'flex flex-col items-center justify-end gap-1 h-full group focus:outline-none';
+        btn.innerHTML = `
+          <span class="text-[10px] tabular-nums ${isSel ? 'text-[#a8c7fa] font-semibold' : 'text-slate-400 group-hover:text-slate-200'}">${d.burn_hours.toFixed(1)}ч</span>
+          <div class="w-full h-11 rounded-lg bg-white/[0.04] flex items-end overflow-hidden p-0.5 ${isSel ? 'ring-1 ring-[#a8c7fa]/60' : ''}">
+            <div class="w-full rounded-md transition-all duration-300 ${isSel ? 'bg-[#a8c7fa]' : d.burn_hours > 0 ? 'bg-emerald-400/75 group-hover:bg-emerald-400' : 'bg-white/10'}" style="height:${pct}%"></div>
+          </div>
+          <span class="text-[10px] tabular-nums ${isSel ? 'text-[#a8c7fa]' : 'text-slate-500'}">${d.label}</span>
+        `;
+        bars.appendChild(btn);
+      });
+    }
+
     refreshStatus();
     loadTelemetry(24);
     setInterval(refreshStatus, 5000);
     setInterval(() => renderChart(currentChartUrl), 10000);
+    setInterval(() => refreshStats(), 30000);
   </script>
 </body>
 </html>

@@ -41,6 +41,10 @@ class BoilerConfig(db.Model):
     hourly_minutes = db.Column(db.Integer, default=5, nullable=False)
     alerts_enabled = db.Column(db.Boolean, default=True, nullable=False)
 
+    # Estimated gas consumption & tariff for runtime summary
+    gas_m3_per_hour = db.Column(db.Float, default=1.8, nullable=False)
+    gas_tariff = db.Column(db.Float, default=7.5, nullable=False)
+
     # Direct user override: "auto" | "force_on" | "force_off"
     manual_override = db.Column(db.String(16), default="auto", nullable=False)
 
