@@ -22,3 +22,7 @@ class Config:
     DEFAULT_TEMP_MAX = 8.0
     DEFAULT_OVERHEAT_LIMIT = 93.0
     HOURLY_RUN_MINUTES = 5
+
+    # Telemetry retention: keep full 5s resolution for N days, older rows downsampled to 1-min avg
+    TELEMETRY_FULL_DAYS = int(os.environ.get("TELEMETRY_FULL_DAYS", "7"))
+    TELEMETRY_DOWNSAMPLE_INTERVAL_SEC = int(os.environ.get("TELEMETRY_DOWNSAMPLE_INTERVAL_SEC", "21600"))

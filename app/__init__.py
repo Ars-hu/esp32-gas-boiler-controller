@@ -2,6 +2,7 @@ from flask import Flask
 from flask_login import LoginManager
 from config import Config
 from .models import User, db
+from .retention import start_retention_worker
 from .routes_api import api_bp
 from .routes_auth import auth_bp
 from .routes_web import web_bp
@@ -61,4 +62,5 @@ def create_app(config_class=Config) -> Flask:
             db.session.commit()
 
     start_telegram_bot(app)
+    start_retention_worker(app)
     return app
