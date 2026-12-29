@@ -161,6 +161,7 @@
             <button id="btn-hrs-24" onclick="loadTelemetry(24)" class="m3-pill px-3 py-1 bg-[#a8c7fa]/20 text-[#a8c7fa] font-medium">24ч</button>
             <button id="btn-hrs-72" onclick="loadTelemetry(72)" class="m3-pill px-3 py-1 text-slate-300 hover:text-white font-medium">3д</button>
           </div>
+          <button id="zoom-reset-btn" type="button" onclick="resetChartZoom()" class="hidden m3-pill px-3 py-1.5 bg-[#a8c7fa]/18 border border-[#a8c7fa]/40 text-[#a8c7fa] hover:bg-[#a8c7fa]/28 font-medium tabular-nums"></button>
 
           <!-- Custom M3 Expressive Calendar Popover -->
           <div id="m3-calendar" class="hidden absolute right-0 top-11 z-30 w-72 bg-[#1b1d24] border border-white/10 rounded-[24px] p-4 shadow-2xl">
@@ -369,6 +370,132 @@
     let chart;
     Chart.defaults.font.family = "'Onest', -apple-system, BlinkMacSystemFont, sans-serif";
     let currentChartUrl = '/api/telemetry?hours=24&uniform=1';
+    let zoomBaseStartMs = 0;
+    let zoomBaseEndMs = 0;
+    let zoomViewStartMs = 0;
+    let zoomViewEndMs = 0;
+    let isChartZoomed = false;
+    let zoomFetchTimer = null;
+    let zoomControlsBound = false;
+
+    function updateZoomBadge(loading = false) {
+      const btn = document.getElementById('zoom-reset-btn');
+      if (!btn) return;
+      if (!isChartZoomed || zoomBaseEndMs <= zoomBaseStartMs) {
+        btn.classList.add('hidden');
+        return;
+      }
+      const ratio = (zoomBaseEndMs - zoomBaseStartMs) / Math.max(1, zoomViewEndMs - zoomViewStartMs);
+      btn.textContent = `${ratio.toFixed(1)}×${loading ? ' …' : ' HD'} · Сброс`;
+      btn.classList.remove('hidden');
+    }
+
+    function resetChartZoom() {
+      isChartZoomed = false;
+      zoomViewStartMs = zoomBaseStartMs;
+      zoomViewEndMs = zoomBaseEndMs;
+      clearTimeout(zoomFetchTimer);
+      updateZoomBadge(false);
+      renderChart(currentChartUrl, false);
+    }
+
+    function scheduleZoomFetch() {
+      clearTimeout(zoomFetchTimer);
+      updateZoomBadge(true);
+      zoomFetchTimer = setTimeout(() => {
+        const sIso = new Date(zoomViewStartMs).toISOString();
+        const eIso = new Date(zoomViewEndMs).toISOString();
+        const url = `/api/telemetry?start=${encodeURIComponent(sIso)}&end=${encodeURIComponent(eIso)}&uniform=1`;
+        renderChart(url, true).then(() => updateZoomBadge(false));
+      }, 150);
+    }
+
+    function bindTempChartZoom() {
+      if (zoomControlsBound) return;
+      zoomControlsBound = true;
+      const canvas = document.getElementById('tempChart');
+      let isDragging = false;
+      let dragLastX = 0;
+
+      canvas.addEventListener('wheel', (e) => {
+        if (!chart || !chart.chartArea || zoomBaseEndMs <= zoomBaseStartMs) return;
+        e.preventDefault();
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const { left, right } = chart.chartArea;
+        const width = Math.max(1, right - left);
+        const anchor = Math.max(0, Math.min(1, (x - left) / width));
+
+        const baseSpan = zoomBaseEndMs - zoomBaseStartMs;
+        const minSpan = Math.min(baseSpan, 5 * 60 * 1000);
+        const curStart = isChartZoomed ? zoomViewStartMs : zoomBaseStartMs;
+        const curEnd = isChartZoomed ? zoomViewEndMs : zoomBaseEndMs;
+        const curSpan = Math.max(minSpan, curEnd - curStart);
+
+        const factor = e.deltaY < 0 ? 0.72 : 1.38;
+        const nextSpan = Math.max(minSpan, Math.min(baseSpan, curSpan * factor));
+
+        if (nextSpan >= baseSpan * 0.985) {
+          resetChartZoom();
+          return;
+        }
+        const anchorMs = curStart + anchor * curSpan;
+        let nextStart = anchorMs - anchor * nextSpan;
+        let nextEnd = nextStart + nextSpan;
+        if (nextStart < zoomBaseStartMs) {
+          nextStart = zoomBaseStartMs;
+          nextEnd = nextStart + nextSpan;
+        }
+        if (nextEnd > zoomBaseEndMs) {
+          nextEnd = zoomBaseEndMs;
+          nextStart = nextEnd - nextSpan;
+        }
+
+        zoomViewStartMs = nextStart;
+        zoomViewEndMs = nextEnd;
+        isChartZoomed = true;
+        scheduleZoomFetch();
+      }, { passive: false });
+
+      canvas.addEventListener('mousedown', (e) => {
+        if (!isChartZoomed || !chart || !chart.chartArea) return;
+        isDragging = true;
+        dragLastX = e.clientX;
+        canvas.style.cursor = 'grabbing';
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!isDragging || !chart || !chart.chartArea) return;
+        const dx = e.clientX - dragLastX;
+        dragLastX = e.clientX;
+        const width = Math.max(1, chart.chartArea.right - chart.chartArea.left);
+        const span = zoomViewEndMs - zoomViewStartMs;
+        const shiftMs = -(dx / width) * span;
+        let nextStart = zoomViewStartMs + shiftMs;
+        let nextEnd = zoomViewEndMs + shiftMs;
+        if (nextStart < zoomBaseStartMs) {
+          nextStart = zoomBaseStartMs;
+          nextEnd = nextStart + span;
+        }
+        if (nextEnd > zoomBaseEndMs) {
+          nextEnd = zoomBaseEndMs;
+          nextStart = nextEnd - span;
+        }
+        zoomViewStartMs = nextStart;
+        zoomViewEndMs = nextEnd;
+        scheduleZoomFetch();
+      });
+
+      window.addEventListener('mouseup', () => {
+        if (!isDragging) return;
+        isDragging = false;
+        canvas.style.cursor = '';
+      });
+
+      canvas.addEventListener('dblclick', () => {
+        if (isChartZoomed) resetChartZoom();
+      });
+    }
 
     async function refreshStatus() {
       const r = await fetch('/api/status');
@@ -424,17 +551,31 @@
       });
     }
 
-    async function renderChart(url) {
-      currentChartUrl = url;
+    async function renderChart(url, isZoomFetch = false) {
+      if (!isZoomFetch) {
+        currentChartUrl = url;
+        isChartZoomed = false;
+        clearTimeout(zoomFetchTimer);
+      }
       const r = await fetch(url);
       const rows = await r.json();
+      if (!isZoomFetch && rows.length >= 2) {
+        zoomBaseStartMs = new Date(rows[0].t).getTime();
+        zoomBaseEndMs = new Date(rows[rows.length - 1].t).getTime();
+        zoomViewStartMs = zoomBaseStartMs;
+        zoomViewEndMs = zoomBaseEndMs;
+        updateZoomBadge(false);
+      }
       const spanHours = rows.length > 1
         ? (new Date(rows[rows.length - 1].t) - new Date(rows[0].t)) / 3600000
         : 0;
       const showDate = spanHours > 26;
+      const showSeconds = spanHours > 0 && spanHours < 0.5;
       const labels = rows.map(x => {
         const dt = new Date(x.t);
-        const time = dt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+        const time = dt.toLocaleTimeString('ru-RU', showSeconds
+          ? { hour: '2-digit', minute: '2-digit', second: '2-digit' }
+          : { hour: '2-digit', minute: '2-digit' });
         if (!showDate) return time;
         const date = dt.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
         return [date, time];
@@ -647,6 +788,7 @@
       });
       chart._rows = rows;
       chart._fullTimes = fullTimes;
+      bindTempChartZoom();
     }
 
     let selectedDateStr = null;
@@ -1045,7 +1187,7 @@
     refreshStatus();
     loadTelemetry(24);
     setInterval(refreshStatus, 5000);
-    setInterval(() => renderChart(currentChartUrl), 10000);
+    setInterval(() => { if (!isChartZoomed) renderChart(currentChartUrl); }, 10000);
     setInterval(() => refreshStats(), 30000);
   </script>
 </body>
