@@ -20,6 +20,33 @@ Flask API • Material 3 Expressive Web UI • Telegram-бот • Android-пр�
 
 ---
 
+## 📸 Внешний вид
+
+<div align="center">
+
+<img src="docs/web-ui.jpg" alt="Web UI — Газовый котёл ESP32" width="100%" />
+
+<sub><b>Web UI (Material 3 Expressive)</b> — равномерная ось времени, зоны нагрева и обрывов связи, чёрточки на осях, M3-переключатели и журнал действий</sub>
+
+<br /><br />
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/android-app.jpg" alt="Android-приложение — Газовый котёл ESP32" width="280" />
+      <br /><sub><b>Android-приложение</b> — Kotlin + Compose, прицел замера, кликабельная легенда, HD-зум</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/widget.png" alt="Виджет 4×2 — Газовый котёл ESP32" width="380" />
+      <br /><sub><b>Виджет 4×2</b> — живой график за 6 ч, дельта, гистерезис и статус ESP32</sub>
+    </td>
+  </tr>
+</table>
+
+</div>
+
+---
+
 ## 🏗 Архитектура
 
 Вся логика включения/выключения котла выполняется **автономно на ESP32** (последние настройки сохраняются в энергонезависимой памяти NVS `Preferences`). Сервер, сайт, бот и Android-приложение отвечают за сбор статистики, уведомления и изменение настроек — при потере интернета или падении VPS котёл продолжает штатную работу.
