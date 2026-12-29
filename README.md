@@ -2,10 +2,10 @@
 
 <img src="app/static/favicon.svg" width="84" alt="Газовый котёл ESP32" />
 
-# 🔥 Газовый котёл ESP32
+# 🔥 ESP32 Gas Boiler Controller — Газовый котёл
 
 **Автономная система удалённого мониторинга и управления газовым котлом**  
-Flask API • Material 3 Expressive Web UI • Telegram-бот • Android-приложение (Kotlin) • ESP32
+ESP32 gas boiler controller with pumps, thermostat hysteresis, DS18B20 temperature sensor, DS3231 RTC, Flask web dashboard (Material 3 Expressive), Docker, Telegram bot and Android Kotlin app.
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Flask](https://img.shields.io/badge/Flask-3.1-000000?style=flat-square&logo=flask&logoColor=white)
@@ -116,6 +116,14 @@ flowchart LR
 - **Настройки**: смена URL сервера + ползунок **масштаба интерфейса (`75%–130%`)** с живым предпросмотром (как яркость в Xiaomi).
 - **Виджет `4×2`** в стиле Google Finance: живой плавный график за 6 часов, крупная температура, дельта, статус котла и ESP32.
 
+### Summary (EN)
+Self-hosted **ESP32 heating controller** for remote gas boiler control and telemetry:
+- Autonomous **thermostat hysteresis** (`DS18B20`) with overheat shutoff and hourly warm-up schedule via `DS3231 RTC`
+- Relay & SSR outputs for boiler contactor and **heating pump control** (1-minute post-run circulation)
+- **Telegram boiler control** via inline keyboard, authentication, sync confirmation, and anti-spam emergency alerts
+- **Flask + Docker** backend with SQLite WAL, `GROUP BY` time-bucket aggregation, and automatic 1-minute downsampling after 7 days
+- Native **Android boiler app** (Kotlin + Jetpack Compose) with ongoing notification, pinch-to-zoom HD chart, and 4×2 home screen widget
+
 ---
 
 ## 📡 HTTP API
@@ -196,10 +204,11 @@ gunicorn -w 1 --worker-class gthread --threads 32 --timeout 30 --keep-alive 2 -b
 ├── app/
 │   ├── __init__.py          # Фабрика Flask + Jinja-фильтр pretty_action
 │   ├── models.py            # SQLAlchemy-модели (User, BoilerConfig, Telemetry, AuditLog, TelegramSession)
-│   ├── routes_api.py        # REST API, равномерные бакеты, HD-диапазоны, tz, отложенные логи
+│   ├── routes_api.py        # REST API, SQLite GROUP BY бакеты, 5s кэш, HD-диапазоны, tz
 │   ├── routes_auth.py       # Веб-авторизация
 │   ├── routes_web.py        # Главная страница
-│   ├── alerts.py            # Telegram-алерты с кулдауном 15 мин
+│   ├── alerts.py            # Telegram-алерты (async) с кулдауном 15 мин
+│   ├── retention.py         # Даунсэмплинг телеметрии старше 7 дней до 1-мин средних
 │   ├── telegram_bot.py      # Интерактивная inline-панель + offline_watcher
 │   ├── static/favicon.svg   # Иконка сайта
 │   └── templates/           # Material 3 Expressive шаблоны (dashboard.html, login.html)
