@@ -1,3 +1,4 @@
+import calendar
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -381,7 +382,7 @@ def _summarize_minutes(minutes: list[tuple], start_m: int, end_m: int, gas_rate:
 
 @api_bp.route("/stats", methods=["GET"])
 def public_stats():
-    """Public runtime & estimated gas summary for 24h, day, 7d, calendar month, and 7-day daily bars."""
+    """Public runtime & estimated gas summary for 24h, day, 7d, selected month, and full monthly daily bars."""
     cfg = get_or_create_config()
     gas_rate = float(cfg.gas_m3_per_hour)
     gas_tariff = float(cfg.gas_tariff)
@@ -391,6 +392,7 @@ def public_stats():
     except ValueError:
         tz_offset_min = 180
     date_str = request.args.get("date")
+    month_str = request.args.get("month")
 
     now_utc = utcnow()
     now_naive = now_utc.replace(tzinfo=None) if now_utc.tzinfo is not None else now_utc
@@ -405,24 +407,37 @@ def public_stats():
         day_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
         date_str = day_local.strftime("%Y-%m-%d")
 
-    cache_key = (date_str, tz_offset_min, round(gas_rate, 2), round(gas_tariff, 2))
+    if month_str:
+        try:
+            m_dt = datetime.strptime(month_str, "%Y-%m")
+            m_year, m_month = m_dt.year, m_dt.month
+        except ValueError:
+            return jsonify({"error": "invalid month format, use YYYY-MM"}), 400
+    else:
+        m_year, m_month = now_local.year, now_local.month
+    month_str = f"{m_year:04d}-{m_month:02d}"
+
+    cache_key = (date_str, month_str, tz_offset_min, round(gas_rate, 2), round(gas_tariff, 2))
     now_mono = time.monotonic()
     with _stats_cache_lock:
         cached = _stats_cache.get(cache_key)
         if cached and (now_mono - cached[0]) < _STATS_CACHE_TTL_SEC:
             return jsonify(cached[1])
 
-    today_local_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
-    month_local_start = today_local_start.replace(day=1)
+    days_in_month = calendar.monthrange(m_year, m_month)[1]
+    month_local_start = datetime(m_year, m_month, 1)
+    month_local_end = month_local_start + timedelta(days=days_in_month)
+    month_utc_start = month_local_start - timedelta(minutes=tz_offset_min)
+    month_utc_end = month_local_end - timedelta(minutes=tz_offset_min)
+
     week_utc_start = now_naive - timedelta(days=7)
     day_utc_start = day_local - timedelta(minutes=tz_offset_min)
     day_utc_end = day_utc_start + timedelta(days=1)
-    month_utc_start = month_local_start - timedelta(minutes=tz_offset_min)
-    seven_days_local_start = today_local_start - timedelta(days=6)
-    seven_days_utc_start = seven_days_local_start - timedelta(minutes=tz_offset_min)
 
-    query_start = min(week_utc_start, month_utc_start, day_utc_start, seven_days_utc_start)
-    query_end = max(now_naive, day_utc_end)
+    query_start = min(week_utc_start, month_utc_start, day_utc_start)
+    query_end = min(now_naive, max(month_utc_end, day_utc_end, now_naive))
+    # Ensure query window stays sane even if an empty future month is requested
+    query_end = max(query_end, query_start)
 
     start_sql = query_start.strftime("%Y-%m-%d %H:%M:%S.%f")
     end_sql = query_end.strftime("%Y-%m-%d %H:%M:%S.%f")
@@ -454,31 +469,38 @@ def public_stats():
     day_end_m = to_epoch_min(day_utc_end) - 1
     week_start_m = to_epoch_min(week_utc_start)
     month_start_m = to_epoch_min(month_utc_start)
+    month_end_m = min(to_epoch_min(month_utc_end) - 1, now_m) if month_utc_start <= now_naive else month_start_m - 1
 
     month_names = [
         "", "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
         "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
     ]
     day_label = "Сегодня" if day_local.date() == now_local.date() else day_local.strftime("%d.%m")
+    month_label = f"{month_names[m_month]} {m_year}"
+    can_next_month = (m_year, m_month) < (now_local.year, now_local.month)
 
     daily = []
-    for i in range(7):
-        d_local = seven_days_local_start + timedelta(days=i)
+    for day_num in range(1, days_in_month + 1):
+        d_local = datetime(m_year, m_month, day_num)
         d_utc_s = d_local - timedelta(minutes=tz_offset_min)
         d_s_m = to_epoch_min(d_utc_s)
         d_e_m = d_s_m + 1439
         s = _summarize_minutes(minutes, d_s_m, d_e_m, gas_rate, gas_tariff, d_local.strftime("%d.%m"))
         s["date"] = d_local.strftime("%Y-%m-%d")
+        s["day"] = day_num
         daily.append(s)
 
     payload = {
         "gas_m3_per_hour": gas_rate,
         "gas_tariff": gas_tariff,
         "selected_date": date_str,
+        "selected_month": month_str,
+        "month_label": month_label,
+        "can_next_month": can_next_month,
         "last_24h": _summarize_minutes(minutes, now_m - 1439, now_m, gas_rate, gas_tariff, "За 24 ч"),
         "day": _summarize_minutes(minutes, day_start_m, day_end_m, gas_rate, gas_tariff, day_label),
         "week": _summarize_minutes(minutes, week_start_m, now_m, gas_rate, gas_tariff, "7 дней"),
-        "month": _summarize_minutes(minutes, month_start_m, now_m, gas_rate, gas_tariff, month_names[now_local.month]),
+        "month": _summarize_minutes(minutes, month_start_m, max(month_start_m, month_end_m), gas_rate, gas_tariff, month_names[m_month]),
         "daily": daily,
     }
 

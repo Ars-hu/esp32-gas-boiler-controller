@@ -244,11 +244,25 @@
       </div>
 
       <div class="pt-3 border-t border-white/5">
-        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 mb-2.5">
-          <span id="stat-meta">Загрузка сводки...</span>
-          <span class="text-slate-500">Последние 7 дней (нажмите на день)</span>
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="inline-flex items-center bg-[#262932] rounded-full p-0.5 border border-white/10">
+              <button type="button" onclick="shiftStatsMonth(-1)" title="Предыдущий месяц" class="m3-pill w-7 h-7 flex items-center justify-center hover:bg-white/10 text-slate-300 text-base leading-none">‹</button>
+              <span id="stat-month-label" class="px-2.5 text-xs font-medium text-slate-200 min-w-[98px] text-center">--</span>
+              <button type="button" id="stat-month-next" onclick="shiftStatsMonth(1)" title="Следующий месяц" class="m3-pill w-7 h-7 flex items-center justify-center hover:bg-white/10 text-slate-300 disabled:opacity-30 disabled:pointer-events-none text-base leading-none">›</button>
+            </div>
+            <span id="stat-meta" class="hidden sm:inline text-[11px] text-slate-400 truncate">Загрузка сводки...</span>
+          </div>
+          <div class="inline-flex items-center bg-[#262932] rounded-full p-0.5 border border-white/10 text-[11px]">
+            <button type="button" id="bar-metric-burn_hours" onclick="setBarMetric('burn_hours')" class="m3-pill px-2.5 py-1 bg-[#a8c7fa]/20 text-[#a8c7fa] font-medium">Часы</button>
+            <button type="button" id="bar-metric-starts" onclick="setBarMetric('starts')" class="m3-pill px-2.5 py-1 text-slate-300 hover:text-white font-medium">Пуски</button>
+            <button type="button" id="bar-metric-cost_rub" onclick="setBarMetric('cost_rub')" class="m3-pill px-2.5 py-1 text-slate-300 hover:text-white font-medium">₽</button>
+          </div>
         </div>
-        <div id="stat-daily-bars" class="grid grid-cols-7 gap-2 items-end h-20"></div>
+        <div id="stat-meta-mobile" class="sm:hidden text-[11px] text-slate-400 mb-2"></div>
+        <div class="h-44">
+          <canvas id="monthlyBarChart"></canvas>
+        </div>
       </div>
     </div>
 
@@ -664,7 +678,8 @@
       document.getElementById('date-label').textContent = dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' });
       renderCalendar();
       const tzOffsetMin = -new Date().getTimezoneOffset();
-      refreshStats(dateStr);
+      selectedStatsMonth = dateStr.slice(0, 7);
+      refreshStats(dateStr, selectedStatsMonth);
       return renderChart('/api/telemetry?date=' + dateStr + '&uniform=1&tz=' + tzOffsetMin);
     }
 
@@ -776,6 +791,9 @@
 
     let statsData = null;
     let activeStatPeriod = 'last_24h';
+    let selectedStatsMonth = null;
+    let activeBarMetric = 'burn_hours';
+    let monthlyChart = null;
 
     function formatBurnDuration(hours) {
       const totalMins = Math.round((hours || 0) * 60);
@@ -796,6 +814,31 @@
       renderStats();
     }
 
+    function setBarMetric(metric) {
+      activeBarMetric = metric;
+      ['burn_hours', 'starts', 'cost_rub'].forEach(m => {
+        const b = document.getElementById('bar-metric-' + m);
+        if (!b) return;
+        b.className = 'm3-pill px-2.5 py-1 font-medium ' +
+          (m === metric ? 'bg-[#a8c7fa]/20 text-[#a8c7fa]' : 'text-slate-300 hover:text-white');
+      });
+      renderMonthlyBars();
+    }
+
+    function shiftStatsMonth(delta) {
+      const base = selectedStatsMonth || (statsData && statsData.selected_month);
+      if (!base) return;
+      const [y, m] = base.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1 + delta, 1));
+      const now = new Date();
+      const curKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const nextKey = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+      if (nextKey > curKey) return;
+      selectedStatsMonth = nextKey;
+      selectStatPeriod('month');
+      refreshStats(selectedDateStr, selectedStatsMonth);
+    }
+
     function toggleGasSettings() {
       document.getElementById('gas-settings-panel').classList.toggle('hidden');
     }
@@ -814,17 +857,137 @@
         msg.textContent = r.ok ? 'Сохранено' : (d.error || 'Ошибка');
         msg.className = 'text-[11px] pb-2 ' + (r.ok ? 'text-emerald-300' : 'text-rose-300');
       }
-      if (r.ok) refreshStats(selectedDateStr);
+      if (r.ok) refreshStats(selectedDateStr, selectedStatsMonth);
     }
 
-    async function refreshStats(dateStr = selectedDateStr) {
+    async function refreshStats(dateStr = selectedDateStr, monthStr = selectedStatsMonth) {
       const tzOffsetMin = -new Date().getTimezoneOffset();
       let url = '/api/stats?tz=' + tzOffsetMin;
-      if (dateStr) url += '&date=' + encodeURIComponent(dateStr);
+      if (dateStr) {
+        url += '&date=' + encodeURIComponent(dateStr);
+        if (!monthStr) monthStr = dateStr.slice(0, 7);
+      }
+      if (monthStr) url += '&month=' + encodeURIComponent(monthStr);
       const r = await fetch(url);
       if (!r.ok) return;
       statsData = await r.json();
+      if (!selectedStatsMonth) selectedStatsMonth = statsData.selected_month;
       renderStats();
+    }
+
+    function renderMonthlyBars() {
+      if (!statsData) return;
+      const daily = statsData.daily || [];
+      const labels = daily.map(d => String(d.day));
+      const values = daily.map(d => d[activeBarMetric] || 0);
+      const selectedDayDate = activeStatPeriod === 'day' ? statsData.selected_date : null;
+      const metricCfg = {
+        burn_hours: { label: 'Наработка', color: 'rgba(52, 211, 153, 0.78)', hover: 'rgba(52, 211, 153, 1)', fmt: v => `${Number(v).toFixed(1)} ч` },
+        starts: { label: 'Пуски', color: 'rgba(168, 199, 250, 0.78)', hover: 'rgba(168, 199, 250, 1)', fmt: v => `${Math.round(v)}` },
+        cost_rub: { label: 'Стоимость', color: 'rgba(252, 211, 77, 0.78)', hover: 'rgba(252, 211, 77, 1)', fmt: v => `${Math.round(v)} ₽` }
+      }[activeBarMetric];
+
+      const bgColors = daily.map(d => {
+        if (selectedDayDate && d.date === selectedDayDate) return '#a8c7fa';
+        if (d.observed_hours <= 0) return 'rgba(255, 255, 255, 0.05)';
+        return metricCfg.color;
+      });
+
+      if (monthlyChart) {
+        monthlyChart._daily = daily;
+        monthlyChart.data.labels = labels;
+        monthlyChart.data.datasets[0].label = metricCfg.label;
+        monthlyChart.data.datasets[0].data = values;
+        monthlyChart.data.datasets[0].backgroundColor = bgColors;
+        monthlyChart.data.datasets[0].hoverBackgroundColor = metricCfg.hover;
+        monthlyChart.options.scales.y.ticks.callback = metricCfg.fmt;
+        monthlyChart.update('none');
+        return;
+      }
+
+      monthlyChart = new Chart(document.getElementById('monthlyBarChart'), {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [{
+            label: metricCfg.label,
+            data: values,
+            backgroundColor: bgColors,
+            hoverBackgroundColor: metricCfg.hover,
+            borderRadius: { topLeft: 6, topRight: 6, bottomLeft: 2, bottomRight: 2 },
+            borderSkipped: false,
+            maxBarThickness: 22
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          onClick: (_evt, elems) => {
+            if (!elems.length) return;
+            const d = monthlyChart._daily?.[elems[0].index];
+            if (!d || d.observed_hours <= 0) return;
+            activeStatPeriod = 'day';
+            selectedStatsMonth = d.date.slice(0, 7);
+            loadTelemetryByDate(d.date);
+            selectStatPeriod('day');
+          },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: 'rgba(27, 29, 36, 0.96)',
+              titleColor: '#a8c7fa',
+              titleFont: { size: 12, weight: '600', family: 'Onest' },
+              bodyColor: '#f1f5f9',
+              bodyFont: { size: 12, weight: '500', family: 'Onest' },
+              borderColor: 'rgba(255, 255, 255, 0.1)',
+              borderWidth: 1,
+              cornerRadius: 16,
+              padding: 12,
+              caretSize: 0,
+              displayColors: false,
+              callbacks: {
+                title: (items) => {
+                  const d = monthlyChart._daily?.[items[0].dataIndex];
+                  return d ? `${d.label} (${d.date})` : '';
+                },
+                label: (ctx) => {
+                  const d = monthlyChart._daily?.[ctx.dataIndex];
+                  if (!d || d.observed_hours <= 0) return 'Нет данных';
+                  return [
+                    `Наработка: ${formatBurnDuration(d.burn_hours)} (${d.duty_pct.toFixed(1)}%)`,
+                    `Пуски: ${d.starts}`,
+                    `Газ: ~${d.gas_m3.toFixed(2)} м³ (~${Math.round(d.cost_rub)} ₽)`,
+                    d.avg_temp !== null ? `Средняя T: ${d.avg_temp.toFixed(1)} °C` : ''
+                  ].filter(Boolean);
+                }
+              }
+            }
+          },
+          scales: {
+            x: {
+              grid: { display: false },
+              ticks: {
+                color: '#94a3b8',
+                font: { size: 10, family: 'Onest' },
+                maxRotation: 0,
+                autoSkip: true,
+                maxTicksLimit: window.innerWidth < 640 ? 11 : 31
+              }
+            },
+            y: {
+              beginAtZero: true,
+              grid: { color: 'rgba(255, 255, 255, 0.05)' },
+              ticks: {
+                color: '#94a3b8',
+                font: { size: 10, family: 'Onest' },
+                maxTicksLimit: 4,
+                callback: metricCfg.fmt
+              }
+            }
+          }
+        }
+      });
+      monthlyChart._daily = daily;
     }
 
     function renderStats() {
@@ -832,6 +995,9 @@
       const rate = statsData.gas_m3_per_hour;
       const tariff = statsData.gas_tariff;
       document.getElementById('gas-rate-badge').textContent = `${rate} м³/ч · ${tariff} ₽`;
+      document.getElementById('stat-month-label').textContent = statsData.month_label || statsData.selected_month;
+      document.getElementById('stat-month-next').disabled = !statsData.can_next_month;
+
       const dayBtn = document.getElementById('stat-btn-day');
       if (dayBtn && statsData.day) dayBtn.textContent = statsData.day.label;
       const monthBtn = document.getElementById('stat-btn-month');
@@ -852,32 +1018,12 @@
       const cov = s.observed_hours >= 48
         ? `${(s.observed_hours / 24).toFixed(1)} дн.`
         : `${s.observed_hours.toFixed(1)} ч`;
-      document.getElementById('stat-meta').textContent = `${s.label} · ${tempText} · охват ${cov}`;
+      const metaText = `${s.label} · ${tempText} · охват ${cov}`;
+      document.getElementById('stat-meta').textContent = metaText;
+      const metaMob = document.getElementById('stat-meta-mobile');
+      if (metaMob) metaMob.textContent = metaText;
 
-      const bars = document.getElementById('stat-daily-bars');
-      const daily = statsData.daily || [];
-      const maxH = Math.max(0.5, ...daily.map(d => d.burn_hours));
-      bars.innerHTML = '';
-      daily.forEach(d => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.title = `${d.label}: ${formatBurnDuration(d.burn_hours)}, пусков: ${d.starts}, ~${Math.round(d.cost_rub)} ₽`;
-        btn.onclick = () => {
-          loadTelemetryByDate(d.date);
-          selectStatPeriod('day');
-        };
-        const isSel = activeStatPeriod === 'day' && d.date === statsData.selected_date;
-        const pct = Math.max(d.burn_hours > 0 ? 12 : 4, Math.round((d.burn_hours / maxH) * 100));
-        btn.className = 'flex flex-col items-center justify-end gap-1 h-full group focus:outline-none';
-        btn.innerHTML = `
-          <span class="text-[10px] tabular-nums ${isSel ? 'text-[#a8c7fa] font-semibold' : 'text-slate-400 group-hover:text-slate-200'}">${d.burn_hours.toFixed(1)}ч</span>
-          <div class="w-full h-11 rounded-lg bg-white/[0.04] flex items-end overflow-hidden p-0.5 ${isSel ? 'ring-1 ring-[#a8c7fa]/60' : ''}">
-            <div class="w-full rounded-md transition-all duration-300 ${isSel ? 'bg-[#a8c7fa]' : d.burn_hours > 0 ? 'bg-emerald-400/75 group-hover:bg-emerald-400' : 'bg-white/10'}" style="height:${pct}%"></div>
-          </div>
-          <span class="text-[10px] tabular-nums ${isSel ? 'text-[#a8c7fa]' : 'text-slate-500'}">${d.label}</span>
-        `;
-        bars.appendChild(btn);
-      });
+      renderMonthlyBars();
     }
 
     refreshStatus();
