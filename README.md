@@ -14,7 +14,7 @@ ESP32 gas boiler controller with pumps, thermostat hysteresis, DS18B20 temperatu
 ![Android](https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![Release](https://img.shields.io/badge/Release-v1.0.0-a8c7fa?style=flat-square)
 
-[📥 Скачать Android APK (v1.0.0)](https://github.com/Ars-hu/kotyol/releases/tag/v1.0.0) · [🚀 Быстрый запуск](#-быстрый-запуск-в-docker) · [📡 API](#-http-api) · [🔌 Библиотеки ESP32](#-библиотеки-для-прошивки-esp32)
+[📥 Скачать Android APK (v1.0.0)](https://github.com/Ars-hu/esp32-gas-boiler-controller/releases/tag/v1.0.0) · [🚀 Быстрый запуск](#-быстрый-запуск-в-docker) · [📡 API](#-http-api) · [🔌 Библиотеки ESP32](#-библиотеки-для-прошивки-esp32)
 
 </div>
 
