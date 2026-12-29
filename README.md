@@ -1,33 +1,110 @@
-# Газовый котёл ESP32 — Сервер, Web UI и Telegram-бот
+<div align="center">
 
-Система удалённого мониторинга и управления газовым котлом на базе **ESP32** и **Flask**.
-Вся логика принятия решений выполняется автономно на контроллере ESP32 (настройки сохраняются в NVS `Preferences`), поэтому при потере связи с сервером котёл продолжает штатную работу.
+<img src="app/static/favicon.svg" width="84" alt="Газовый котёл ESP32" />
 
-## Приоритет логики на ESP32
+# 🔥 Газовый котёл ESP32
 
-Каждый уровень сверху имеет абсолютный приоритет над нижним:
+**Автономная система удалённого мониторинга и управления газовым котлом**  
+Flask API • Material 3 Expressive Web UI • Telegram-бот • Android-приложение (Kotlin) • ESP32
 
-1. **Перегрев** (`T >= 93.0 °C`) — принудительное выключение.
-2. **Прямая команда пользователя** (`force_on` / `force_off`).
-3. **Почасовой прогрев** — включение каждый час на 5 минут (по `RTC_DS3231`).
-4. **Гистерезис** — поддержание температуры (по умолчанию `5.0 – 8.0 °C`, настраивается с сайта или из Telegram).
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
+![Flask](https://img.shields.io/badge/Flask-3.1-000000?style=flat-square&logo=flask&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)
+![ESP32](https://img.shields.io/badge/ESP32-Arduino-E7352C?style=flat-square&logo=espressif&logoColor=white)
+![Android](https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose-3DDC84?style=flat-square&logo=android&logoColor=white)
+![Release](https://img.shields.io/badge/Release-v1.0.0-a8c7fa?style=flat-square)
 
-После выключения котла насосы (`RELAY_NASOS_KOTEL`, `RELAY_NASOS_TP`) продолжают циркуляцию ещё **1 минуту** (выбег насосов).
+[📥 Скачать Android APK (v1.0.0)](https://github.com/Ars-hu/kotyol/releases/tag/v1.0.0) · [🚀 Быстрый запуск](#-быстрый-запуск-в-docker) · [📡 API](#-http-api) · [🔌 Библиотеки ESP32](#-библиотеки-для-прошивки-esp32)
 
-## Возможности
+</div>
 
-- **Web UI (Material 3 Expressive)**:
-  - Публичный просмотр температуры, состояния котла, активного режима, индикации оффлайна ESP32 и графика по дням / часам с зонами работы котла.
-  - Авторизация для управления режимами, гистерезисом и почасовым прогревом.
-  - Журнал действий с локальным временем.
-- **Telegram-бот**:
-  - `/status` — полное состояние системы и статус связи с ESP32 (доступно всем).
-  - `/login <логин> <пароль>` / `/logout` — авторизация для управления.
-  - `/on`, `/off`, `/auto`, `/set <min> <max>`, `/hourly on|off` — управление с ожиданием подтверждения от ESP32.
-- **HTTP(S) API для ESP32**:
-  - `POST /api/esp/sync` (заголовок `X-ESP-Token`) — приём телеметрии и отдача актуальных настроек.
+---
 
-## Быстрый запуск в Docker
+## 🏗 Архитектура
+
+Вся логика включения/выключения котла выполняется **автономно на ESP32** (последние настройки сохраняются в энергонезависимой памяти NVS `Preferences`). Сервер, сайт, бот и Android-приложение отвечают за сбор статистики, уведомления и изменение настроек — при потере интернета или падении VPS котёл продолжает штатную работу.
+
+```mermaid
+flowchart LR
+    ESP["ESP32 + DS18B20 + RTC DS3231\n(автономная логика + NVS)"]
+    SRV["Flask + Gunicorn (gthread 32)\nSQLite (WAL)"]
+    WEB["Web UI\n(Material 3 Expressive)"]
+    TG["Telegram-бот\n(inline-панель + алерты)"]
+    AND["Android-приложение\n(Kotlin + Compose + виджет 4×2)"]
+
+    ESP -- "POST /api/esp/sync\n(X-ESP-Token)" --> SRV
+    SRV -- "настройки и команды" --> ESP
+    WEB <--> SRV
+    TG <--> SRV
+    AND <--> SRV
+```
+
+---
+
+## ⚡ Приоритет логики на ESP32
+
+Каждый уровень сверху имеет **абсолютный приоритет** над нижним:
+
+| Приоритет | Уровень | Поведение |
+| :---: | :--- | :--- |
+| **1** | **Перегрев** (`T ≥ 93.0 °C`) | Принудительное аварийное выключение |
+| **2** | **Прямая команда** (`force_on` / `force_off`) | Абсолютное ручное управление с сайта, из ТГ или Android |
+| **3** | **Почасовой прогрев** | Включение каждый час на **5 минут** по аппаратным часам `RTC_DS3231` |
+| **4** | **Гистерезис** | Поддержание температуры (по умолчанию `5.0 – 8.0 °C`, настраивается удалённо) |
+
+> После выключения котла насосы (`RELAY_NASOS_KOTEL`, `RELAY_NASOS_TP`) продолжают циркуляцию ещё **1 минуту** (выбег насосов).
+
+---
+
+## ✨ Возможности
+
+### 🌐 Web UI (Material 3 Expressive)
+- **Публичный доступ к мониторингу** (без входа): температура, состояние котла, бейдж причины/режима, индикация онлайна/оффлайна ESP32, выровненный список приоритетов.
+- **Равномерный график температуры (`Chart.js`)**:
+  - режимы `6ч`, `24ч`, `3д` и выбор любой даты строго **`00:00 – 23:59`** по локальному времени;
+  - реальные красные зоны потери связи (`Нет связи`), зелёные зоны нагрева (`Нагрев`), плавное усреднение бакетов, промежуточные чёрточки на осях `X`/`Y`, двухстрочные подписи дат на `3д`;
+  - кликабельная легенда для скрытия/показа любого слоя.
+- **Авторизованное управление**: анимированный переключатель `Авто` / `Вкл` / `Выкл`, кастомные степперы `±0.5 °C`, M3-тумблеры почасового прогрева и Telegram-уведомлений, **автосохранение без лишней кнопки**.
+- **Журнал действий**: в лог попадают только команды, реально подтверждённые контроллером при синхронизации.
+- **Шрифт `Onest`**, адаптивная мобильная вёрстка и векторная иконка `favicon.svg`.
+
+### 🤖 Telegram-бот
+- Единая **inline-панель** с редактированием сообщения на месте (без спама в чате):
+  - `/start`, `/status`, `/menu` — интерактивная панель (просмотр доступен всем);
+  - `/login <логин> <пароль>` / `/logout` — авторизация по тем же учётным записям, что и на сайте;
+  - `/set <min> <max>` — ручной ввод гистерезиса;
+  - кнопки `Авто` / `Вкл` / `Выкл`, `Мин ±0.5`, `Макс ±0.5`, `Почасовой: ВКЛ/ВЫКЛ`, `Уведомления: ВКЛ/ВЫКЛ`, `🔄 Обновить`.
+- **Подтверждение применения**: после команды бот ждёт следующего синка от ESP32 и сообщает, что контроллер реально применил настройки (или предупреждает, если ESP32 оффлайн).
+- **Уведомления с антиспамом (кулдаун 15 мин)**:
+  - ручной режим (`force_on` / `force_off`) при температуре `< 3 °C` или `> 50 °C`;
+  - перегрев, критически высокая температура (`≥ 75 °C`), угроза замерзания (`≤ 1 °C`), потеря связи с ESP32 более 2 минут.
+
+### 📱 Android-приложение (`android/`)
+- Нативный **Kotlin + Jetpack Compose** (Material 3 Expressive, не WebView), минимальный Android `8.0` (`minSdk 26`, `targetSdk 35`).
+- **Постоянное уведомление** в шторке (опрос каждые 15 с) + высокоприоритетные алерты + автозапуск после перезагрузки телефона.
+- **Продвинутый график**:
+  - pinch-to-zoom двумя пальцами с **динамической `HD`-догрузкой** точек (вплоть до шага **5 сек**);
+  - вертикальная сетка по ровному локальному времени, промежуточные чёрточки на осях, кликабельная легенда (`Температура` / `Нагрев` / `Нет связи`);
+  - фиксированная панель замера над графиком с кнопками `‹` / `›` / `×`, удержанием (`320 мс`) с вибрацией и режимом `Замер`.
+- **Настройки**: смена URL сервера + ползунок **масштаба интерфейса (`75%–130%`)** с живым предпросмотром (как яркость в Xiaomi).
+- **Виджет `4×2`** в стиле Google Finance: живой плавный график за 6 часов, крупная температура, дельта, статус котла и ESP32.
+
+---
+
+## 📡 HTTP API
+
+| Метод | Путь | Авторизация | Назначение |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/esp/sync` | `X-ESP-Token` | Приём телеметрии от ESP32 и отдача актуальных настроек |
+| `GET` | `/api/status` | публичный | Текущее состояние, температура, онлайн-статус, настройки |
+| `GET` | `/api/telemetry` | публичный | История для графика (`?hours=`, `?date=&tz=`, `?start=&end=`, `&uniform=1`) |
+| `POST` | `/api/auth/login` | — | JSON-авторизация (используется Android-приложением) |
+| `POST` | `/api/auth/logout` | session | Выход |
+| `POST` | `/api/control` | session | Изменение `manual_override`, `temp_min`, `temp_max`, `hourly_enabled`, `alerts_enabled` |
+
+---
+
+## 🚀 Быстрый запуск в Docker
 
 ```bash
 cp .env.example .env
@@ -35,30 +112,74 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-По умолчанию сервер слушает порт `80` (внутри контейнера `5000`), база SQLite сохраняется в Docker volume `boiler_data`.
-Учётная запись администратора по умолчанию: `admin` / `admin123` (создаётся при первом запуске).
+По умолчанию сервер слушает порт `80` (внутри контейнера `5000`), база SQLite хранится в volume `boiler_data`.  
+Учётная запись администратора по умолчанию: **`admin` / `admin123`** (создаётся при первом запуске — **смените пароль после входа**).
 
-## Локальный запуск (без Docker)
+## 🛠 Запуск без Docker (systemd / локально)
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-gunicorn -w 1 -b 0.0.0.0:5000 run:app
+gunicorn -w 1 --worker-class gthread --threads 32 --timeout 30 --keep-alive 2 -b 0.0.0.0:5000 run:app
 ```
 
-> Используйте `-w 1` (один воркер), чтобы Telegram polling не дублировался.
+> Используйте **`-w 1 --worker-class gthread --threads 32`**: один процесс исключает дублирование Telegram polling, а 32 потока защищают сервер от блокировки медленными соединениями.
 
-## Прошивка ESP32
+---
+
+## 🔌 Библиотеки для прошивки ESP32
 
 Исходный код прошивки: [`esp32_boiler_firmware/esp32_boiler_firmware.ino`](esp32_boiler_firmware/esp32_boiler_firmware.ino).
 
-Необходимые библиотеки в Arduino IDE:
-- `ArduinoJson`
-- `OneWire`
-- `DallasTemperature`
-- `RTClib`
-- `LCDI2C_Multilingual`
+### Нужно установить через Library Manager (или скачать с GitHub)
 
-Перед прошивкой укажите `WIFI_SSID`, `WIFI_PASSWORD`, `SERVER_URL` (`http://<IP_СЕРВЕРА>/api/esp/sync`) и `ESP_API_TOKEN`.
+| Библиотека | Автор | GitHub репозиторий | Назначение |
+| :--- | :--- | :--- | :--- |
+| **ArduinoJson** | Benoit Blanchon | [bblanchon/ArduinoJson](https://github.com/bblanchon/ArduinoJson) | Сериализация и парсинг JSON для `/api/esp/sync` |
+| **OneWire** | Paul Stoffregen | [PaulStoffregen/OneWire](https://github.com/PaulStoffregen/OneWire) | Шина 1-Wire для датчика температуры |
+| **DallasTemperature** | Miles Burton | [milesburton/Arduino-Temperature-Control-Library](https://github.com/milesburton/Arduino-Temperature-Control-Library) | Чтение температуры с датчика `DS18B20` |
+| **RTClib** | Adafruit | [adafruit/RTClib](https://github.com/adafruit/RTClib) | Работа с аппаратным модулем времени `DS3231` |
+| **LCDI2C_Multilingual** | Loc P. Le | [locple/LCDI2C_Multilingual](https://github.com/locple/LCDI2C_Multilingual) | Вывод на I2C-дисплей `20×4` |
+
+### Встроенные в ядро `arduino-esp32` (качать не нужно)
+`Wire.h` · `WiFi.h` · `WiFiClientSecure.h` · `HTTPClient.h` · `Preferences.h`  
+Ядро платы: [espressif/arduino-esp32](https://github.com/espressif/arduino-esp32)
+
+### Распиновка ESP32
+
+| Пин | Макрос | Подключение |
+| :---: | :--- | :--- |
+| `GPIO 4` | `ONE_WIRE_BUS` | Датчик температуры `DS18B20` |
+| `GPIO 12 / 13 / 15` | `SSR1_PIN / SSR2_PIN / SSR3_PIN` | Твердотельные реле (active `HIGH`) |
+| `GPIO 25` | `RELAY_CONTACTOR` | Основной контактор (active `LOW`) |
+| `GPIO 26` | `RELAY_NASOS_KOTEL` | Насос котла (выбег 1 мин, active `LOW`) |
+| `GPIO 27` | `RELAY_NASOS_TP` | Насос тёплого пола (выбег 1 мин, active `LOW`) |
+| `GPIO 14` | `RELAY_ZZZ` | Резервное реле (active `LOW`) |
+| `GPIO 21 / 22` | `I2C SDA / SCL` | Дисплей `LCD 20×4 (0x27)` и `RTC DS3231` |
+
+Перед прошивкой задайте `WIFI_SSID`, `WIFI_PASSWORD`, `SERVER_URL` (`http://<IP_СЕРВЕРА>/api/esp/sync`) и `ESP_API_TOKEN`.
+
+---
+
+## 📁 Структура репозитория
+
+```text
+├── app/
+│   ├── __init__.py          # Фабрика Flask + Jinja-фильтр pretty_action
+│   ├── models.py            # SQLAlchemy-модели (User, BoilerConfig, Telemetry, AuditLog, TelegramSession)
+│   ├── routes_api.py        # REST API, равномерные бакеты, HD-диапазоны, tz, отложенные логи
+│   ├── routes_auth.py       # Веб-авторизация
+│   ├── routes_web.py        # Главная страница
+│   ├── alerts.py            # Telegram-алерты с кулдауном 15 мин
+│   ├── telegram_bot.py      # Интерактивная inline-панель + offline_watcher
+│   ├── static/favicon.svg   # Иконка сайта
+│   └── templates/           # Material 3 Expressive шаблоны (dashboard.html, login.html)
+├── android/                 # Kotlin + Jetpack Compose приложение и виджет 4×2
+├── esp32_boiler_firmware/   # Автономная прошивка ESP32 (.ino)
+├── config.py                # Конфигурация (из переменных окружения)
+├── Dockerfile               # Сборка контейнера (python:3.12-slim + gthread)
+├── docker-compose.yml       # Compose с persistent volume для SQLite
+└── run.py                   # Точка входа (load_dotenv → create_app)
+```
