@@ -118,7 +118,7 @@
     <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
       <div class="m3-card p-5">
         <div class="text-xs font-medium text-slate-400 uppercase tracking-wider">Температура</div>
-        <div id="kpi-temp" class="font-display text-4xl font-bold mt-2 text-[#f8fafc]">-- °C</div>
+        <div id="kpi-temp" class="font-display text-4xl font-bold mt-2 text-[#a8c7fa]">-- °C</div>
       </div>
       <div class="m3-card p-5">
         <div class="text-xs font-medium text-slate-400 uppercase tracking-wider">Состояние котла</div>
@@ -515,9 +515,9 @@
       }
       if (d.last_temp !== null) {
         const parts = d.last_temp.toFixed(1).split('.');
-        document.getElementById('kpi-temp').innerHTML = `${parts[0]}<span class="text-2xl font-normal text-slate-300">.${parts[1]}°</span>`;
+        document.getElementById('kpi-temp').innerHTML = `${parts[0]}<span class="text-2xl font-medium text-[#a8c7fa]/75">.${parts[1]} °C</span>`;
       } else {
-        document.getElementById('kpi-temp').textContent = '--°';
+        document.getElementById('kpi-temp').textContent = '-- °C';
       }
       const st = document.getElementById('kpi-state');
       st.textContent = d.boiler_on ? 'ВКЛЮЧЁН' : 'ВЫКЛЮЧЕН';
