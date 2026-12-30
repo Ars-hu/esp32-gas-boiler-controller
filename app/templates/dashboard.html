@@ -377,13 +377,48 @@
     let chart;
     Chart.defaults.font.family = "'Onest', -apple-system, BlinkMacSystemFont, sans-serif";
     let currentChartUrl = '/api/telemetry?hours=24&uniform=1';
+    let zoomBaseRows = [];
+    let zoomDetailRows = [];
+    let zoomDetailStartMs = 0;
+    let zoomDetailEndMs = 0;
     let zoomBaseStartMs = 0;
     let zoomBaseEndMs = 0;
     let zoomViewStartMs = 0;
     let zoomViewEndMs = 0;
     let isChartZoomed = false;
     let zoomFetchTimer = null;
+    let zoomReqSeq = 0;
+    let zoomRafPending = false;
     let zoomControlsBound = false;
+
+    function stampRowsMs(rows) {
+      return rows.map(r => (r._ms !== undefined ? r : Object.assign({ _ms: new Date(r.t).getTime() }, r)));
+    }
+
+    function hasCoveringDetail(startMs, endMs, strict = false) {
+      if (zoomDetailRows.length < 2) return false;
+      const visSpan = Math.max(1, endMs - startMs);
+      const detSpan = Math.max(1, zoomDetailEndMs - zoomDetailStartMs);
+      const maxRatio = strict ? 2.0 : 3.0;
+      return zoomDetailStartMs <= startMs && zoomDetailEndMs >= endMs && detSpan <= visSpan * maxRatio;
+    }
+
+    function sliceRowsByMs(rows, startMs, endMs) {
+      if (!rows.length) return [];
+      let lo = 0, hi = rows.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (rows[mid]._ms < startMs) lo = mid + 1; else hi = mid;
+      }
+      const first = Math.max(0, lo - 1);
+      lo = 0; hi = rows.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (rows[mid]._ms > endMs) hi = mid - 1; else lo = mid;
+      }
+      const last = Math.min(rows.length - 1, lo + 1);
+      return first <= last ? rows.slice(first, last + 1) : rows;
+    }
 
     function updateZoomBadge(loading = false) {
       const btn = document.getElementById('zoom-reset-btn');
@@ -393,28 +428,115 @@
         return;
       }
       const ratio = (zoomBaseEndMs - zoomBaseStartMs) / Math.max(1, zoomViewEndMs - zoomViewStartMs);
-      btn.textContent = `${ratio.toFixed(1)}×${loading ? ' …' : ' HD'} · Сброс`;
+      const hd = loading ? ' …' : (hasCoveringDetail(zoomViewStartMs, zoomViewEndMs, false) ? ' HD' : '');
+      btn.textContent = `${ratio.toFixed(1)}×${hd} · Сброс`;
       btn.classList.remove('hidden');
+    }
+
+    function applyChartRows(rows) {
+      if (!chart || !rows.length) return;
+      const spanHours = rows.length > 1
+        ? (rows[rows.length - 1]._ms - rows[0]._ms) / 3600000
+        : 0;
+      const showDate = spanHours > 26;
+      const showSeconds = spanHours > 0 && spanHours < 0.5;
+      const labels = rows.map(x => {
+        const dt = new Date(x._ms);
+        const time = dt.toLocaleTimeString('ru-RU', showSeconds
+          ? { hour: '2-digit', minute: '2-digit', second: '2-digit' }
+          : { hour: '2-digit', minute: '2-digit' });
+        if (!showDate) return time;
+        const date = dt.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
+        return [date, time];
+      });
+      const xMaxTicks = showDate
+        ? (window.innerWidth < 640 ? 4 : 8)
+        : (window.innerWidth < 640 ? 5 : 10);
+      const temps = rows.map(x => (x.offline || x.temp === null) ? null : x.temp);
+      const states = rows.map(x => (!x.offline && x.on) ? 1 : 0);
+      const gaps = rows.map(x => x.offline ? 1 : 0);
+      const fullTimes = rows.map(x => new Date(x._ms).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
+
+      chart._rows = rows;
+      chart._fullTimes = fullTimes;
+      chart.data.labels = labels;
+      chart.data.datasets[0].data = temps;
+      chart.data.datasets[1].data = states;
+      chart.data.datasets[2].data = gaps;
+      chart.options.scales.x.ticks.maxTicksLimit = xMaxTicks;
+      const validT = temps.filter(v => v !== null);
+      const rising = validT.length >= 2 && validT[validT.length - 1] >= validT[0];
+      const anyOn = rows.length > 0 && rows[rows.length - 1].on;
+      const accentHex = (rising || anyOn) ? '#6ee798' : '#f6c8cd';
+      chart._accentRgb = (rising || anyOn) ? '110, 231, 152' : '246, 200, 205';
+      chart.data.datasets[0].borderColor = accentHex;
+      chart.data.datasets[0].pointBackgroundColor = accentHex;
+      chart.data.datasets[0].pointHoverBackgroundColor = accentHex;
+      chart.update('none');
+    }
+
+    function renderLocalZoomWindow() {
+      if (!chart || !zoomBaseRows.length) return;
+      const src = hasCoveringDetail(zoomViewStartMs, zoomViewEndMs, false) ? zoomDetailRows : zoomBaseRows;
+      const sliced = sliceRowsByMs(src, zoomViewStartMs, zoomViewEndMs);
+      if (sliced.length >= 2) {
+        applyChartRows(sliced);
+      }
+      updateZoomBadge(false);
+    }
+
+    function scheduleInstantZoomRender() {
+      if (zoomRafPending) return;
+      zoomRafPending = true;
+      requestAnimationFrame(() => {
+        zoomRafPending = false;
+        renderLocalZoomWindow();
+      });
     }
 
     function resetChartZoom() {
       isChartZoomed = false;
       zoomViewStartMs = zoomBaseStartMs;
       zoomViewEndMs = zoomBaseEndMs;
+      zoomDetailRows = [];
       clearTimeout(zoomFetchTimer);
+      zoomReqSeq++;
       updateZoomBadge(false);
-      renderChart(currentChartUrl, false);
+      if (zoomBaseRows.length) {
+        applyChartRows(zoomBaseRows);
+      }
     }
 
     function scheduleZoomFetch() {
       clearTimeout(zoomFetchTimer);
+      if (hasCoveringDetail(zoomViewStartMs, zoomViewEndMs, true)) {
+        updateZoomBadge(false);
+        return;
+      }
       updateZoomBadge(true);
-      zoomFetchTimer = setTimeout(() => {
-        const sIso = new Date(zoomViewStartMs).toISOString();
-        const eIso = new Date(zoomViewEndMs).toISOString();
+      const reqId = ++zoomReqSeq;
+      zoomFetchTimer = setTimeout(async () => {
+        const span = Math.max(1, zoomViewEndMs - zoomViewStartMs);
+        const pad = span * 0.3;
+        const reqStart = Math.max(zoomBaseStartMs, zoomViewStartMs - pad);
+        const reqEnd = Math.min(zoomBaseEndMs, zoomViewEndMs + pad);
+        const sIso = new Date(reqStart).toISOString();
+        const eIso = new Date(reqEnd).toISOString();
         const url = `/api/telemetry?start=${encodeURIComponent(sIso)}&end=${encodeURIComponent(eIso)}&uniform=1`;
-        renderChart(url, true).then(() => updateZoomBadge(false));
-      }, 150);
+        try {
+          const r = await fetch(url);
+          if (!r.ok || reqId !== zoomReqSeq || !isChartZoomed) return;
+          const fetched = stampRowsMs(await r.json());
+          if (fetched.length >= 2 && reqId === zoomReqSeq && isChartZoomed) {
+            zoomDetailRows = fetched;
+            zoomDetailStartMs = reqStart;
+            zoomDetailEndMs = reqEnd;
+            renderLocalZoomWindow();
+          }
+        } catch (_) {
+          if (reqId === zoomReqSeq) updateZoomBadge(false);
+        }
+      }, 140);
     }
 
     function bindTempChartZoom() {
@@ -461,6 +583,7 @@
         zoomViewStartMs = nextStart;
         zoomViewEndMs = nextEnd;
         isChartZoomed = true;
+        scheduleInstantZoomRender();
         scheduleZoomFetch();
       }, { passive: false });
 
@@ -490,6 +613,7 @@
         }
         zoomViewStartMs = nextStart;
         zoomViewEndMs = nextEnd;
+        scheduleInstantZoomRender();
         scheduleZoomFetch();
       });
 
@@ -563,28 +687,33 @@
       });
     }
 
-    async function renderChart(url, isZoomFetch = false) {
-      if (!isZoomFetch) {
-        currentChartUrl = url;
-        isChartZoomed = false;
-        clearTimeout(zoomFetchTimer);
-      }
+    async function renderChart(url) {
+      currentChartUrl = url;
+      isChartZoomed = false;
+      zoomDetailRows = [];
+      clearTimeout(zoomFetchTimer);
+      zoomReqSeq++;
       const r = await fetch(url);
-      const rows = await r.json();
-      if (!isZoomFetch && rows.length >= 2) {
-        zoomBaseStartMs = new Date(rows[0].t).getTime();
-        zoomBaseEndMs = new Date(rows[rows.length - 1].t).getTime();
+      const rows = stampRowsMs(await r.json());
+      zoomBaseRows = rows;
+      if (rows.length >= 2) {
+        zoomBaseStartMs = rows[0]._ms;
+        zoomBaseEndMs = rows[rows.length - 1]._ms;
         zoomViewStartMs = zoomBaseStartMs;
         zoomViewEndMs = zoomBaseEndMs;
         updateZoomBadge(false);
       }
+      if (chart) {
+        applyChartRows(rows);
+        return;
+      }
       const spanHours = rows.length > 1
-        ? (new Date(rows[rows.length - 1].t) - new Date(rows[0].t)) / 3600000
+        ? (rows[rows.length - 1]._ms - rows[0]._ms) / 3600000
         : 0;
       const showDate = spanHours > 26;
       const showSeconds = spanHours > 0 && spanHours < 0.5;
       const labels = rows.map(x => {
-        const dt = new Date(x.t);
+        const dt = new Date(x._ms);
         const time = dt.toLocaleTimeString('ru-RU', showSeconds
           ? { hour: '2-digit', minute: '2-digit', second: '2-digit' }
           : { hour: '2-digit', minute: '2-digit' });
@@ -598,26 +727,7 @@
       const temps = rows.map(x => (x.offline || x.temp === null) ? null : x.temp);
       const states = rows.map(x => (!x.offline && x.on) ? 1 : 0);
       const gaps = rows.map(x => x.offline ? 1 : 0);
-      const fullTimes = rows.map(x => new Date(x.t).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
-      if (chart) {
-        chart._rows = rows;
-        chart._fullTimes = fullTimes;
-        chart.data.labels = labels;
-        chart.data.datasets[0].data = temps;
-        chart.data.datasets[1].data = states;
-        chart.data.datasets[2].data = gaps;
-        chart.options.scales.x.ticks.maxTicksLimit = xMaxTicks;
-        const validT = temps.filter(v => v !== null);
-        const rising = validT.length >= 2 && validT[validT.length - 1] >= validT[0];
-        const anyOn = rows.length > 0 && rows[rows.length - 1].on;
-        const accentHex = (rising || anyOn) ? '#6ee798' : '#f6c8cd';
-        chart._accentRgb = (rising || anyOn) ? '110, 231, 152' : '246, 200, 205';
-        chart.data.datasets[0].borderColor = accentHex;
-        chart.data.datasets[0].pointBackgroundColor = accentHex;
-        chart.data.datasets[0].pointHoverBackgroundColor = accentHex;
-        chart.update('none');
-        return;
-      }
+      const fullTimes = rows.map(x => new Date(x._ms).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
       const axisMinorTicksPlugin = {
         id: 'axisMinorTicks',
         afterDraw(c) {
