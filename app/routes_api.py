@@ -525,6 +525,31 @@ def public_stats():
     return jsonify(payload)
 
 
+@api_bp.route("/logs", methods=["GET"])
+def public_logs():
+    """Public read-only audit log for web & Android Actions tab."""
+    from . import format_action_ru
+
+    try:
+        limit = max(1, min(200, int(request.args.get("limit", 100))))
+    except ValueError:
+        limit = 100
+
+    rows = AuditLog.query.order_by(AuditLog.timestamp.desc()).limit(limit).all()
+    out = []
+    for row in rows:
+        ts = row.timestamp.replace(tzinfo=timezone.utc) if row.timestamp.tzinfo is None else row.timestamp
+        out.append({
+            "id": row.id,
+            "t": ts.isoformat(),
+            "actor": row.actor,
+            "source": row.source,
+            "action": row.action,
+            "label": format_action_ru(row.action),
+        })
+    return jsonify(out)
+
+
 @api_bp.route("/auth/login", methods=["POST"])
 def api_login():
     data = request.get_json(silent=True) or {}

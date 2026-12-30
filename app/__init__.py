@@ -9,6 +9,32 @@ from .routes_web import web_bp
 from .telegram_bot import start_telegram_bot
 
 
+def format_action_ru(action: str) -> str:
+    parts = []
+    for chunk in (action or "").split(","):
+        item = chunk.strip()
+        if item == "override=auto":
+            parts.append("Режим: Авто")
+        elif item == "override=force_on":
+            parts.append("Принудительно ВКЛ")
+        elif item == "override=force_off":
+            parts.append("Принудительно ВЫКЛ")
+        elif item.startswith("hysteresis="):
+            rng = item.split("=", 1)[1].replace("..", "–")
+            parts.append(f"Гистерезис: {rng} °C")
+        elif item == "hourly_enabled=True":
+            parts.append("Почасовой прогрев: ВКЛ")
+        elif item == "hourly_enabled=False":
+            parts.append("Почасовой прогрев: ВЫКЛ")
+        elif item == "alerts_enabled=True":
+            parts.append("Уведомления: ВКЛ")
+        elif item == "alerts_enabled=False":
+            parts.append("Уведомления: ВЫКЛ")
+        elif item:
+            parts.append(item)
+    return ", ".join(parts)
+
+
 def create_app(config_class=Config) -> Flask:
     app = Flask(__name__)
     app.config.from_object(config_class)
@@ -29,29 +55,7 @@ def create_app(config_class=Config) -> Flask:
 
     @app.template_filter("pretty_action")
     def pretty_action(action: str) -> str:
-        parts = []
-        for chunk in (action or "").split(","):
-            item = chunk.strip()
-            if item == "override=auto":
-                parts.append("Режим: Авто")
-            elif item == "override=force_on":
-                parts.append("Принудительно ВКЛ")
-            elif item == "override=force_off":
-                parts.append("Принудительно ВЫКЛ")
-            elif item.startswith("hysteresis="):
-                rng = item.split("=", 1)[1].replace("..", "–")
-                parts.append(f"Гистерезис: {rng} °C")
-            elif item == "hourly_enabled=True":
-                parts.append("Почасовой прогрев: ВКЛ")
-            elif item == "hourly_enabled=False":
-                parts.append("Почасовой прогрев: ВЫКЛ")
-            elif item == "alerts_enabled=True":
-                parts.append("Уведомления: ВКЛ")
-            elif item == "alerts_enabled=False":
-                parts.append("Уведомления: ВЫКЛ")
-            elif item:
-                parts.append(item)
-        return ", ".join(parts)
+        return format_action_ru(action)
 
     with app.app_context():
         db.create_all()

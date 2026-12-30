@@ -1426,7 +1426,14 @@
       canvas.addEventListener('touchend', (e) => {
         if (!moved && e.changedTouches.length === 1 && monthlyChart?._daily?.length) {
           const idx = pickIndexAtClientX(e.changedTouches[0].clientX);
-          if (idx >= 0) applyLocalBarSelection(monthlyChart._daily[idx].date, true);
+          if (idx >= 0) {
+            const d = monthlyChart._daily[idx];
+            applyLocalBarSelection(d.date, true);
+            if (d.observed_hours > 0) loadTelemetryByDate(d.date);
+          }
+        } else if (isScrubbing && localBarDate && monthlyChart?._daily?.length) {
+          const d = monthlyChart._daily.find(x => x.date === localBarDate);
+          if (d && d.observed_hours > 0) loadTelemetryByDate(d.date);
         }
         isScrubbing = false;
       }, { passive: true });
@@ -1563,6 +1570,10 @@
             if (!d) return;
             hoveredBarDate = null;
             applyLocalBarSelection(d.date, true);
+            if (d.observed_hours > 0) {
+              selectedStatsMonth = d.date.slice(0, 7);
+              loadTelemetryByDate(d.date);
+            }
           },
           plugins: {
             legend: { display: false },
