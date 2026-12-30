@@ -261,11 +261,18 @@
           </div>
         </div>
         <div id="stat-meta-mobile" class="sm:hidden text-[11px] text-slate-400 mb-2"></div>
-        <div class="h-44">
-          <canvas id="monthlyBarChart"></canvas>
+        <div class="h-44 select-none">
+          <canvas id="monthlyBarChart" class="touch-pan-y"></canvas>
         </div>
-        <div id="monthly-bar-readout" class="mt-2.5 min-h-[34px] px-3 py-1.5 rounded-xl bg-[#16191f]/55 border border-white/[0.07] flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-slate-400">
-          <span>Нажмите на столбик дня, чтобы открыть детали и график</span>
+        <div id="monthly-bar-readout" class="mt-2.5 min-h-[44px] px-2 py-1.5 rounded-2xl bg-[#16191f]/80 border border-white/[0.07] flex items-center justify-between gap-2 text-[11px] text-slate-400">
+          <div class="flex items-center gap-1 min-w-0 flex-1">
+            <button type="button" id="bar-prev-btn" onclick="stepMonthlyBarDay(-1)" title="Предыдущий день" class="m3-pill w-7 h-7 shrink-0 flex items-center justify-center hover:bg-white/10 text-slate-200 disabled:opacity-30 disabled:pointer-events-none text-base leading-none">‹</button>
+            <button type="button" id="bar-next-btn" onclick="stepMonthlyBarDay(1)" title="Следующий день" class="m3-pill w-7 h-7 shrink-0 flex items-center justify-center hover:bg-white/10 text-slate-200 disabled:opacity-30 disabled:pointer-events-none text-base leading-none">›</button>
+            <div id="bar-readout-text" class="min-w-0 flex-1 pl-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+              <span>Проведите пальцем по полосам</span>
+            </div>
+          </div>
+          <button type="button" id="bar-open-chart-btn" onclick="openSelectedBarChart()" class="m3-pill shrink-0 px-3 py-1.5 bg-[#a8c7fa]/15 hover:bg-[#a8c7fa]/25 text-[#a8c7fa] font-semibold text-[11px] disabled:opacity-30 disabled:pointer-events-none">График →</button>
         </div>
       </div>
     </div>
@@ -893,6 +900,7 @@
       renderCalendar();
       const tzOffsetMin = -new Date().getTimezoneOffset();
       selectedStatsMonth = dateStr.slice(0, 7);
+      localBarDate = dateStr;
       refreshStats(dateStr, selectedStatsMonth);
       return renderChart('/api/telemetry?date=' + dateStr + '&uniform=1&tz=' + tzOffsetMin);
     }
@@ -1049,6 +1057,7 @@
       const nextKey = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
       if (nextKey > curKey) return;
       selectedStatsMonth = nextKey;
+      localBarDate = null;
       selectStatPeriod('month');
       refreshStats(selectedDateStr, selectedStatsMonth);
     }
@@ -1090,24 +1099,139 @@
     }
 
     let hoveredBarDate = null;
+    let localBarDate = null;
+    let monthlyScrubBound = false;
 
-    function updateMonthlyBarReadout(dayObj) {
-      const el = document.getElementById('monthly-bar-readout');
-      if (!el) return;
-      if (!dayObj || dayObj.observed_hours <= 0) {
-        el.innerHTML = '<span>Нажмите на столбик дня, чтобы открыть детали и график</span>';
+    function getActiveBarDay(daily) {
+      if (!daily || !daily.length) return null;
+      if (localBarDate) {
+        const hit = daily.find(d => d.date === localBarDate);
+        if (hit) return hit;
+      }
+      for (let i = daily.length - 1; i >= 0; i--) {
+        if (daily[i].observed_hours > 0) return daily[i];
+      }
+      return daily[daily.length - 1];
+    }
+
+    function applyLocalBarSelection(dateStr, vibrate = false) {
+      if (!statsData || !dateStr) return;
+      const changed = localBarDate !== dateStr;
+      localBarDate = dateStr;
+      activeStatPeriod = 'day';
+      ['last_24h', 'day', 'week', 'month'].forEach(p => {
+        const b = document.getElementById('stat-btn-' + p);
+        if (!b) return;
+        b.className = 'm3-pill px-3 py-1 font-medium ' +
+          (p === 'day' ? 'bg-[#a8c7fa]/20 text-[#a8c7fa]' : 'text-slate-300 hover:text-white');
+      });
+      if (changed && vibrate && navigator.vibrate) {
+        try { navigator.vibrate(6); } catch (_) {}
+      }
+      renderStats();
+    }
+
+    function stepMonthlyBarDay(delta) {
+      if (!statsData || !statsData.daily || !statsData.daily.length) return;
+      const daily = statsData.daily;
+      const curDay = getActiveBarDay(daily);
+      const curIdx = curDay ? daily.findIndex(d => d.date === curDay.date) : daily.length - 1;
+      const nextIdx = Math.max(0, Math.min(daily.length - 1, curIdx + delta));
+      applyLocalBarSelection(daily[nextIdx].date, false);
+    }
+
+    function openSelectedBarChart() {
+      if (!statsData || !statsData.daily) return;
+      const d = getActiveBarDay(statsData.daily);
+      if (!d || d.observed_hours <= 0) return;
+      selectedStatsMonth = d.date.slice(0, 7);
+      loadTelemetryByDate(d.date);
+      const chartEl = document.getElementById('tempChart');
+      if (chartEl) chartEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function bindMonthlyBarScrub() {
+      if (monthlyScrubBound) return;
+      monthlyScrubBound = true;
+      const canvas = document.getElementById('monthlyBarChart');
+      let startX = 0;
+      let startY = 0;
+      let isScrubbing = false;
+      let moved = false;
+
+      function pickIndexAtClientX(clientX) {
+        if (!monthlyChart || !monthlyChart.chartArea || !monthlyChart._daily?.length) return -1;
+        const rect = canvas.getBoundingClientRect();
+        const { left, right } = monthlyChart.chartArea;
+        const width = Math.max(1, right - left);
+        const frac = Math.max(0, Math.min(1, (clientX - rect.left - left) / width));
+        return Math.max(0, Math.min(monthlyChart._daily.length - 1, Math.floor(frac * monthlyChart._daily.length)));
+      }
+
+      canvas.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1) return;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        isScrubbing = false;
+        moved = false;
+      }, { passive: true });
+
+      canvas.addEventListener('touchmove', (e) => {
+        if (e.touches.length !== 1 || !monthlyChart?._daily?.length) return;
+        const tx = e.touches[0].clientX;
+        const ty = e.touches[0].clientY;
+        const dx = tx - startX;
+        const dy = ty - startY;
+        if (!isScrubbing && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+          moved = true;
+          if (Math.abs(dx) > Math.abs(dy) * 0.85) {
+            isScrubbing = true;
+          }
+        }
+        if (isScrubbing) {
+          e.preventDefault();
+          const idx = pickIndexAtClientX(tx);
+          if (idx >= 0) applyLocalBarSelection(monthlyChart._daily[idx].date, true);
+        }
+      }, { passive: false });
+
+      canvas.addEventListener('touchend', (e) => {
+        if (!moved && e.changedTouches.length === 1 && monthlyChart?._daily?.length) {
+          const idx = pickIndexAtClientX(e.changedTouches[0].clientX);
+          if (idx >= 0) applyLocalBarSelection(monthlyChart._daily[idx].date, true);
+        }
+        isScrubbing = false;
+      }, { passive: true });
+    }
+
+    function updateMonthlyBarReadout(dayObj, daily) {
+      const textEl = document.getElementById('bar-readout-text');
+      const prevBtn = document.getElementById('bar-prev-btn');
+      const nextBtn = document.getElementById('bar-next-btn');
+      const openBtn = document.getElementById('bar-open-chart-btn');
+      if (!textEl) return;
+
+      const idx = (daily && dayObj) ? daily.findIndex(d => d.date === dayObj.date) : -1;
+      if (prevBtn) prevBtn.disabled = idx <= 0;
+      if (nextBtn) nextBtn.disabled = idx < 0 || idx >= daily.length - 1;
+      if (openBtn) openBtn.disabled = !dayObj || dayObj.observed_hours <= 0;
+
+      if (!dayObj) {
+        textEl.innerHTML = '<span>Проведите пальцем по полосам</span>';
         return;
       }
-      const avgPart = dayObj.avg_temp !== null ? `<span class="text-slate-300">${dayObj.avg_temp.toFixed(1)} °C</span>` : '';
-      el.innerHTML = `
-        <div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-          <span class="font-semibold text-[#a8c7fa] tabular-nums">${dayObj.label}</span>
-          <span class="text-[#6ee798] font-medium tabular-nums">${formatBurnDuration(dayObj.burn_hours)} (${dayObj.duty_pct.toFixed(1)}%)</span>
-          <span class="text-slate-300 tabular-nums">пусков: ${dayObj.starts}</span>
-          <span class="text-[#fcd34d] tabular-nums">~${dayObj.gas_m3.toFixed(2)} м³</span>
-          <span class="text-slate-100 font-medium tabular-nums">~${Math.round(dayObj.cost_rub)} ₽</span>
-          ${avgPart}
-        </div>
+      if (dayObj.observed_hours <= 0) {
+        textEl.innerHTML = `<span class="font-semibold text-[#a8c7fa] tabular-nums">${dayObj.label}</span><span>Нет данных</span>`;
+        return;
+      }
+      const avgPart = dayObj.avg_temp !== null ? `<span class="text-slate-300 tabular-nums">${dayObj.avg_temp.toFixed(1)} °C</span>` : '';
+      textEl.innerHTML = `
+        <span class="font-semibold text-[#a8c7fa] tabular-nums">${dayObj.label}</span>
+        <span class="text-[#6ee798] font-medium tabular-nums">${formatBurnDuration(dayObj.burn_hours)} (${dayObj.duty_pct.toFixed(1)}%)</span>
+        <span class="text-slate-300 tabular-nums">пусков: ${dayObj.starts}</span>
+        <span class="text-[#fcd34d] tabular-nums">~${dayObj.gas_m3.toFixed(2)} м³</span>
+        <span class="text-slate-100 font-medium tabular-nums">~${Math.round(dayObj.cost_rub)} ₽</span>
+        ${avgPart}
       `;
     }
 
@@ -1116,7 +1240,8 @@
       const daily = statsData.daily || [];
       const labels = daily.map(d => String(d.day));
       const values = daily.map(d => d[activeBarMetric] || 0);
-      const selectedDayDate = activeStatPeriod === 'day' ? statsData.selected_date : null;
+      const activeDay = getActiveBarDay(daily);
+      const selectedDayDate = activeStatPeriod === 'day' && activeDay ? activeDay.date : null;
       const metricCfg = {
         burn_hours: { label: 'Наработка', color: 'rgba(110, 231, 152, 0.85)', hover: '#6ee798', fmt: v => `${Number(v).toFixed(1)} ч` },
         starts: { label: 'Пуски', color: 'rgba(168, 199, 250, 0.78)', hover: 'rgba(168, 199, 250, 1)', fmt: v => `${Math.round(v)}` },
@@ -1128,12 +1253,14 @@
         if (d.observed_hours <= 0) return 'rgba(255, 255, 255, 0.05)';
         return metricCfg.color;
       });
+      const selIdx = selectedDayDate ? daily.findIndex(d => d.date === selectedDayDate) : -1;
 
-      const activeDayObj = daily.find(d => d.date === (hoveredBarDate || selectedDayDate));
-      updateMonthlyBarReadout(activeDayObj);
+      const readoutDay = hoveredBarDate ? daily.find(d => d.date === hoveredBarDate) : activeDay;
+      updateMonthlyBarReadout(readoutDay, daily);
 
       if (monthlyChart) {
         monthlyChart._daily = daily;
+        monthlyChart._selectedIdx = selIdx;
         monthlyChart.data.labels = labels;
         monthlyChart.data.datasets[0].label = metricCfg.label;
         monthlyChart.data.datasets[0].data = values;
@@ -1144,8 +1271,37 @@
         return;
       }
 
+      const barSelectBandPlugin = {
+        id: 'barSelectBand',
+        beforeDatasetsDraw(c) {
+          const idx = c._selectedIdx;
+          if (idx === undefined || idx < 0 || !c.chartArea) return;
+          const meta = c.getDatasetMeta(0);
+          const bar = meta?.data?.[idx];
+          if (!bar) return;
+          const { ctx, chartArea } = c;
+          const step = c.data.labels.length > 0 ? (chartArea.right - chartArea.left) / c.data.labels.length : 10;
+          ctx.save();
+          ctx.fillStyle = 'rgba(168, 199, 250, 0.14)';
+          ctx.beginPath();
+          const x = bar.x - step / 2 - 1;
+          const w = step + 2;
+          const r = 4;
+          const y = chartArea.top;
+          const h = chartArea.bottom - chartArea.top;
+          if (ctx.roundRect) {
+            ctx.roundRect(x, y, w, h, r);
+          } else {
+            ctx.rect(x, y, w, h);
+          }
+          ctx.fill();
+          ctx.restore();
+        }
+      };
+
       monthlyChart = new Chart(document.getElementById('monthlyBarChart'), {
         type: 'bar',
+        plugins: [barSelectBandPlugin],
         data: {
           labels,
           datasets: [{
@@ -1166,24 +1322,19 @@
           onHover: (_evt, elems) => {
             if (!elems.length) {
               hoveredBarDate = null;
-              const sel = monthlyChart._daily?.find(d => activeStatPeriod === 'day' && d.date === statsData?.selected_date);
-              updateMonthlyBarReadout(sel);
+              updateMonthlyBarReadout(getActiveBarDay(monthlyChart._daily), monthlyChart._daily);
               return;
             }
             const d = monthlyChart._daily?.[elems[0].index];
-            hoveredBarDate = d && d.observed_hours > 0 ? d.date : null;
-            updateMonthlyBarReadout(d);
+            hoveredBarDate = d ? d.date : null;
+            updateMonthlyBarReadout(d, monthlyChart._daily);
           },
           onClick: (_evt, elems) => {
             if (!elems.length) return;
             const d = monthlyChart._daily?.[elems[0].index];
-            if (!d || d.observed_hours <= 0) return;
+            if (!d) return;
             hoveredBarDate = null;
-            activeStatPeriod = 'day';
-            selectedStatsMonth = d.date.slice(0, 7);
-            updateMonthlyBarReadout(d);
-            loadTelemetryByDate(d.date);
-            selectStatPeriod('day');
+            applyLocalBarSelection(d.date, true);
           },
           plugins: {
             legend: { display: false },
@@ -1193,7 +1344,7 @@
             x: {
               grid: { display: false },
               ticks: {
-                color: '#94a3b8',
+                color: (ctx) => ctx.index === monthlyChart?._selectedIdx ? '#a8c7fa' : '#94a3b8',
                 font: { size: 10, family: 'Onest' },
                 maxRotation: 0,
                 autoSkip: true,
@@ -1215,6 +1366,8 @@
         }
       });
       monthlyChart._daily = daily;
+      monthlyChart._selectedIdx = selIdx;
+      bindMonthlyBarScrub();
     }
 
     function renderStats() {
@@ -1225,12 +1378,21 @@
       document.getElementById('stat-month-label').textContent = statsData.month_label || statsData.selected_month;
       document.getElementById('stat-month-next').disabled = !statsData.can_next_month;
 
+      const daily = statsData.daily || [];
+      if (!localBarDate || !daily.some(d => d.date === localBarDate)) {
+        const hit = daily.find(d => d.date === statsData.selected_date);
+        localBarDate = hit ? hit.date : (getActiveBarDay(daily)?.date || null);
+      }
+      const activeDay = getActiveBarDay(daily);
+
       const dayBtn = document.getElementById('stat-btn-day');
-      if (dayBtn && statsData.day) dayBtn.textContent = statsData.day.label;
+      if (dayBtn) {
+        dayBtn.textContent = (activeStatPeriod === 'day' && activeDay) ? activeDay.label : (statsData.day?.label || 'День');
+      }
       const monthBtn = document.getElementById('stat-btn-month');
       if (monthBtn && statsData.month) monthBtn.textContent = statsData.month.label;
 
-      const s = statsData[activeStatPeriod];
+      const s = activeStatPeriod === 'day' ? (activeDay || statsData.day) : statsData[activeStatPeriod];
       if (!s) return;
       document.getElementById('stat-burn').textContent = formatBurnDuration(s.burn_hours);
       document.getElementById('stat-duty').textContent = `${s.duty_pct.toFixed(1)}% времени`;
