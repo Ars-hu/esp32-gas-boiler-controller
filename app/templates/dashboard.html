@@ -156,11 +156,6 @@
             </button>
             <button onclick="shiftDay(1)" title="Следующий день" class="m3-pill w-7 h-7 flex items-center justify-center hover:bg-white/10 text-slate-300 text-base leading-none">›</button>
           </div>
-          <div class="inline-flex items-center bg-[#16191f] rounded-full p-1 border border-white/[0.09]">
-            <button id="btn-hrs-6" onclick="loadTelemetry(6)" class="m3-pill px-3 py-1 text-slate-300 hover:text-white font-medium">6ч</button>
-            <button id="btn-hrs-24" onclick="loadTelemetry(24)" class="m3-pill px-3 py-1 bg-[#a8c7fa]/20 text-[#a8c7fa] font-medium">24ч</button>
-            <button id="btn-hrs-72" onclick="loadTelemetry(72)" class="m3-pill px-3 py-1 text-slate-300 hover:text-white font-medium">3д</button>
-          </div>
           <button id="zoom-reset-btn" type="button" onclick="resetChartZoom()" class="hidden m3-pill px-3 py-1.5 bg-[#a8c7fa]/18 border border-[#a8c7fa]/40 text-[#a8c7fa] hover:bg-[#a8c7fa]/28 font-medium tabular-nums"></button>
 
           <!-- Custom M3 Expressive Calendar Popover -->
@@ -381,15 +376,22 @@
     let zoomDetailRows = [];
     let zoomDetailStartMs = 0;
     let zoomDetailEndMs = 0;
-    let zoomBaseStartMs = 0;
-    let zoomBaseEndMs = 0;
-    let zoomViewStartMs = 0;
-    let zoomViewEndMs = 0;
+    let historyStartMs = Date.now() - 30 * 86400 * 1000;
+    let historyEndMs = Date.now();
+    let zoomViewStartMs = Date.now() - 24 * 3600 * 1000;
+    let zoomViewEndMs = Date.now();
     let isChartZoomed = false;
     let zoomFetchTimer = null;
     let zoomReqSeq = 0;
     let zoomRafPending = false;
     let zoomControlsBound = false;
+
+    function formatSpanLabel(spanMs) {
+      const hours = spanMs / 3600000;
+      if (hours < 1) return `${Math.max(1, Math.round(spanMs / 60000))} мин`;
+      if (hours < 48) return `${hours < 10 ? hours.toFixed(1) : Math.round(hours)} ч`;
+      return `${(hours / 24).toFixed(1)} дн`;
+    }
 
     function stampRowsMs(rows) {
       return rows.map(r => (r._ms !== undefined ? r : Object.assign({ _ms: new Date(r.t).getTime() }, r)));
@@ -423,13 +425,13 @@
     function updateZoomBadge(loading = false) {
       const btn = document.getElementById('zoom-reset-btn');
       if (!btn) return;
-      if (!isChartZoomed || zoomBaseEndMs <= zoomBaseStartMs) {
+      if (!isChartZoomed) {
         btn.classList.add('hidden');
         return;
       }
-      const ratio = (zoomBaseEndMs - zoomBaseStartMs) / Math.max(1, zoomViewEndMs - zoomViewStartMs);
-      const hd = loading ? ' …' : (hasCoveringDetail(zoomViewStartMs, zoomViewEndMs, false) ? ' HD' : '');
-      btn.textContent = `${ratio.toFixed(1)}×${hd} · Сброс`;
+      const spanMs = Math.max(1, zoomViewEndMs - zoomViewStartMs);
+      const hd = loading ? ' …' : (hasCoveringDetail(zoomViewStartMs, zoomViewEndMs, false) ? ' · HD' : '');
+      btn.textContent = `${formatSpanLabel(spanMs)}${hd} · 24ч`;
       btn.classList.remove('hidden');
     }
 
@@ -438,20 +440,26 @@
       const spanHours = rows.length > 1
         ? (rows[rows.length - 1]._ms - rows[0]._ms) / 3600000
         : 0;
-      const showDate = spanHours > 26;
+      const showDateOnly = spanHours > 96;
+      const showDateTime = spanHours > 26 && !showDateOnly;
       const showSeconds = spanHours > 0 && spanHours < 0.5;
       const labels = rows.map(x => {
         const dt = new Date(x._ms);
+        if (showDateOnly) {
+          return dt.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
+        }
         const time = dt.toLocaleTimeString('ru-RU', showSeconds
           ? { hour: '2-digit', minute: '2-digit', second: '2-digit' }
           : { hour: '2-digit', minute: '2-digit' });
-        if (!showDate) return time;
+        if (!showDateTime) return time;
         const date = dt.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
         return [date, time];
       });
-      const xMaxTicks = showDate
-        ? (window.innerWidth < 640 ? 4 : 8)
-        : (window.innerWidth < 640 ? 5 : 10);
+      const xMaxTicks = showDateOnly
+        ? (window.innerWidth < 640 ? 6 : 12)
+        : showDateTime
+          ? (window.innerWidth < 640 ? 4 : 8)
+          : (window.innerWidth < 640 ? 5 : 10);
       const temps = rows.map(x => (x.offline || x.temp === null) ? null : x.temp);
       const states = rows.map(x => (!x.offline && x.on) ? 1 : 0);
       const gaps = rows.map(x => x.offline ? 1 : 0);
@@ -476,8 +484,9 @@
     }
 
     function renderLocalZoomWindow() {
-      if (!chart || !zoomBaseRows.length) return;
+      if (!chart) return;
       const src = hasCoveringDetail(zoomViewStartMs, zoomViewEndMs, false) ? zoomDetailRows : zoomBaseRows;
+      if (!src.length) return;
       const sliced = sliceRowsByMs(src, zoomViewStartMs, zoomViewEndMs);
       if (sliced.length >= 2) {
         applyChartRows(sliced);
@@ -496,15 +505,35 @@
 
     function resetChartZoom() {
       isChartZoomed = false;
-      zoomViewStartMs = zoomBaseStartMs;
-      zoomViewEndMs = zoomBaseEndMs;
+      selectedDateStr = null;
+      const dl = document.getElementById('date-label');
+      if (dl) dl.textContent = 'Выбрать дату';
       zoomDetailRows = [];
       clearTimeout(zoomFetchTimer);
       zoomReqSeq++;
+      historyEndMs = Date.now();
+      zoomViewEndMs = historyEndMs;
+      zoomViewStartMs = Math.max(historyStartMs, historyEndMs - 24 * 3600 * 1000);
       updateZoomBadge(false);
-      if (zoomBaseRows.length) {
-        applyChartRows(zoomBaseRows);
+      renderChart('/api/telemetry?hours=24&uniform=1');
+    }
+
+    function clampViewWindow(nextStart, nextEnd) {
+      const maxEnd = Math.max(historyEndMs, Date.now());
+      const maxSpan = Math.max(5 * 60 * 1000, maxEnd - historyStartMs);
+      const minSpan = Math.min(maxSpan, 5 * 60 * 1000);
+      let span = Math.max(minSpan, Math.min(maxSpan, nextEnd - nextStart));
+      let s = nextStart;
+      let e = s + span;
+      if (s < historyStartMs) {
+        s = historyStartMs;
+        e = Math.min(maxEnd, s + span);
       }
+      if (e > maxEnd) {
+        e = maxEnd;
+        s = Math.max(historyStartMs, e - span);
+      }
+      return [s, e];
     }
 
     function scheduleZoomFetch() {
@@ -516,10 +545,11 @@
       updateZoomBadge(true);
       const reqId = ++zoomReqSeq;
       zoomFetchTimer = setTimeout(async () => {
+        const maxEnd = Math.max(historyEndMs, Date.now());
         const span = Math.max(1, zoomViewEndMs - zoomViewStartMs);
-        const pad = span * 0.3;
-        const reqStart = Math.max(zoomBaseStartMs, zoomViewStartMs - pad);
-        const reqEnd = Math.min(zoomBaseEndMs, zoomViewEndMs + pad);
+        const pad = span * 0.35;
+        const reqStart = Math.max(historyStartMs, zoomViewStartMs - pad);
+        const reqEnd = Math.min(maxEnd, zoomViewEndMs + pad);
         const sIso = new Date(reqStart).toISOString();
         const eIso = new Date(reqEnd).toISOString();
         const url = `/api/telemetry?start=${encodeURIComponent(sIso)}&end=${encodeURIComponent(eIso)}&uniform=1`;
@@ -536,59 +566,46 @@
         } catch (_) {
           if (reqId === zoomReqSeq) updateZoomBadge(false);
         }
-      }, 140);
+      }, 120);
     }
 
     function bindTempChartZoom() {
       if (zoomControlsBound) return;
       zoomControlsBound = true;
       const canvas = document.getElementById('tempChart');
+      canvas.style.cursor = 'grab';
       let isDragging = false;
       let dragLastX = 0;
 
       canvas.addEventListener('wheel', (e) => {
-        if (!chart || !chart.chartArea || zoomBaseEndMs <= zoomBaseStartMs) return;
+        if (!chart || !chart.chartArea) return;
         e.preventDefault();
+        historyEndMs = Math.max(historyEndMs, Date.now());
         const rect = canvas.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const { left, right } = chart.chartArea;
         const width = Math.max(1, right - left);
         const anchor = Math.max(0, Math.min(1, (x - left) / width));
 
-        const baseSpan = zoomBaseEndMs - zoomBaseStartMs;
-        const minSpan = Math.min(baseSpan, 5 * 60 * 1000);
-        const curStart = isChartZoomed ? zoomViewStartMs : zoomBaseStartMs;
-        const curEnd = isChartZoomed ? zoomViewEndMs : zoomBaseEndMs;
-        const curSpan = Math.max(minSpan, curEnd - curStart);
+        const curStart = zoomViewStartMs;
+        const curEnd = zoomViewEndMs;
+        const curSpan = Math.max(5 * 60 * 1000, curEnd - curStart);
+        const factor = e.deltaY < 0 ? 0.72 : 1.40;
+        const maxSpan = Math.max(5 * 60 * 1000, historyEndMs - historyStartMs);
+        const nextSpan = Math.max(Math.min(maxSpan, 5 * 60 * 1000), Math.min(maxSpan, curSpan * factor));
 
-        const factor = e.deltaY < 0 ? 0.72 : 1.38;
-        const nextSpan = Math.max(minSpan, Math.min(baseSpan, curSpan * factor));
-
-        if (nextSpan >= baseSpan * 0.985) {
-          resetChartZoom();
-          return;
-        }
         const anchorMs = curStart + anchor * curSpan;
-        let nextStart = anchorMs - anchor * nextSpan;
-        let nextEnd = nextStart + nextSpan;
-        if (nextStart < zoomBaseStartMs) {
-          nextStart = zoomBaseStartMs;
-          nextEnd = nextStart + nextSpan;
-        }
-        if (nextEnd > zoomBaseEndMs) {
-          nextEnd = zoomBaseEndMs;
-          nextStart = nextEnd - nextSpan;
-        }
-
-        zoomViewStartMs = nextStart;
-        zoomViewEndMs = nextEnd;
+        const [ns, ne] = clampViewWindow(anchorMs - anchor * nextSpan, anchorMs - anchor * nextSpan + nextSpan);
+        zoomViewStartMs = ns;
+        zoomViewEndMs = ne;
         isChartZoomed = true;
+        selectedDateStr = null;
         scheduleInstantZoomRender();
         scheduleZoomFetch();
       }, { passive: false });
 
       canvas.addEventListener('mousedown', (e) => {
-        if (!isChartZoomed || !chart || !chart.chartArea) return;
+        if (!chart || !chart.chartArea) return;
         isDragging = true;
         dragLastX = e.clientX;
         canvas.style.cursor = 'grabbing';
@@ -601,18 +618,11 @@
         const width = Math.max(1, chart.chartArea.right - chart.chartArea.left);
         const span = zoomViewEndMs - zoomViewStartMs;
         const shiftMs = -(dx / width) * span;
-        let nextStart = zoomViewStartMs + shiftMs;
-        let nextEnd = zoomViewEndMs + shiftMs;
-        if (nextStart < zoomBaseStartMs) {
-          nextStart = zoomBaseStartMs;
-          nextEnd = nextStart + span;
-        }
-        if (nextEnd > zoomBaseEndMs) {
-          nextEnd = zoomBaseEndMs;
-          nextStart = nextEnd - span;
-        }
-        zoomViewStartMs = nextStart;
-        zoomViewEndMs = nextEnd;
+        const [ns, ne] = clampViewWindow(zoomViewStartMs + shiftMs, zoomViewEndMs + shiftMs);
+        zoomViewStartMs = ns;
+        zoomViewEndMs = ne;
+        isChartZoomed = true;
+        selectedDateStr = null;
         scheduleInstantZoomRender();
         scheduleZoomFetch();
       });
@@ -620,11 +630,11 @@
       window.addEventListener('mouseup', () => {
         if (!isDragging) return;
         isDragging = false;
-        canvas.style.cursor = '';
+        canvas.style.cursor = 'grab';
       });
 
       canvas.addEventListener('dblclick', () => {
-        if (isChartZoomed) resetChartZoom();
+        resetChartZoom();
       });
     }
 
@@ -663,6 +673,11 @@
          d.boiler_on ? 'bg-[#6ee798]/15 text-[#6ee798]' : 'bg-white/10 text-slate-300');
 
       document.getElementById('kpi-hyst').textContent = d.temp_min + ' – ' + d.temp_max + ' °C';
+      if (d.earliest_seen) {
+        const es = new Date(d.earliest_seen).getTime();
+        if (!isNaN(es)) historyStartMs = es;
+      }
+      historyEndMs = Date.now();
       updateModeSelector(d.manual_override);
     }
 
@@ -697,10 +712,10 @@
       const rows = stampRowsMs(await r.json());
       zoomBaseRows = rows;
       if (rows.length >= 2) {
-        zoomBaseStartMs = rows[0]._ms;
-        zoomBaseEndMs = rows[rows.length - 1]._ms;
-        zoomViewStartMs = zoomBaseStartMs;
-        zoomViewEndMs = zoomBaseEndMs;
+        zoomViewStartMs = rows[0]._ms;
+        zoomViewEndMs = rows[rows.length - 1]._ms;
+        historyStartMs = Math.min(historyStartMs, zoomViewStartMs);
+        historyEndMs = Math.max(historyEndMs, zoomViewEndMs, Date.now());
         updateZoomBadge(false);
       }
       if (chart) {
@@ -824,6 +839,55 @@
                 ctx.arc(pt.x, pt.y, 4, 0, Math.PI * 2);
                 ctx.fill();
               }
+            }
+          }
+          // Clear midnight day dividers + floating date badges so multi-day scroll stays readable
+          const chartRows = c._rows || [];
+          if (chartRows.length >= 2) {
+            const firstMs = chartRows[0]._ms;
+            const lastMs = chartRows[chartRows.length - 1]._ms;
+            const spanMs = Math.max(1, lastMs - firstMs);
+            if (spanMs > 6 * 3600000) {
+              const dStart = new Date(firstMs);
+              const cursor = new Date(dStart.getFullYear(), dStart.getMonth(), dStart.getDate() + 1, 0, 0, 0, 0);
+              let lastBadgeX = -999;
+              const chartW = Math.max(1, chartArea.right - chartArea.left);
+              ctx.save();
+              ctx.font = "500 10px 'Onest', sans-serif";
+              ctx.textBaseline = 'top';
+              while (cursor.getTime() < lastMs) {
+                const ms = cursor.getTime();
+                const frac = (ms - firstMs) / spanMs;
+                const px = chartArea.left + frac * chartW;
+                ctx.save();
+                ctx.setLineDash([4, 4]);
+                ctx.strokeStyle = 'rgba(168, 199, 250, 0.24)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(px, chartArea.top);
+                ctx.lineTo(px, chartArea.bottom);
+                ctx.stroke();
+                ctx.restore();
+
+                if (px - lastBadgeX >= 44 && px <= chartArea.right - 32) {
+                  const lbl = cursor.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
+                  const tw = ctx.measureText(lbl).width;
+                  const bx = Math.min(chartArea.right - tw - 10, px + 4);
+                  ctx.fillStyle = 'rgba(10, 12, 15, 0.82)';
+                  ctx.beginPath();
+                  if (ctx.roundRect) {
+                    ctx.roundRect(bx, chartArea.top + 4, tw + 8, 16, 6);
+                  } else {
+                    ctx.rect(bx, chartArea.top + 4, tw + 8, 16);
+                  }
+                  ctx.fill();
+                  ctx.fillStyle = 'rgba(168, 199, 250, 0.90)';
+                  ctx.fillText(lbl, bx + 4, chartArea.top + 7);
+                  lastBadgeX = px;
+                }
+                cursor.setDate(cursor.getDate() + 1);
+              }
+              ctx.restore();
             }
           }
           ctx.restore();

@@ -129,6 +129,15 @@ def public_status():
             last_seen = last_seen.replace(tzinfo=timezone.utc)
         online = (utcnow() - last_seen) < timedelta(seconds=30)
 
+    earliest_row = db.session.execute(text("SELECT MIN(timestamp) FROM telemetry")).fetchone()
+    earliest_iso = None
+    if earliest_row and earliest_row[0]:
+        raw_min = earliest_row[0]
+        if isinstance(raw_min, str):
+            earliest_iso = datetime.fromisoformat(raw_min.replace(" ", "T")).replace(tzinfo=timezone.utc).isoformat()
+        else:
+            earliest_iso = (raw_min.replace(tzinfo=timezone.utc) if raw_min.tzinfo is None else raw_min).isoformat()
+
     return jsonify({
         "online": online,
         "last_temp": cfg.last_temp,
@@ -146,6 +155,7 @@ def public_status():
         "gas_tariff": cfg.gas_tariff,
         "manual_override": cfg.manual_override,
         "last_seen": (cfg.last_seen.replace(tzinfo=timezone.utc) if cfg.last_seen.tzinfo is None else cfg.last_seen).isoformat() if cfg.last_seen else None,
+        "earliest_seen": earliest_iso,
         "updated_by": cfg.updated_by,
         "authenticated": current_user.is_authenticated,
     })
@@ -176,8 +186,8 @@ def public_telemetry():
             return jsonify({"error": "invalid start/end ISO timestamp"}), 400
         if window_end <= since:
             return jsonify({"error": "end must be after start"}), 400
-        if (window_end - since) > timedelta(hours=168):
-            since = window_end - timedelta(hours=168)
+        if (window_end - since) > timedelta(hours=8760):
+            since = window_end - timedelta(hours=8760)
         window_end = min(window_end, now_naive)
         if window_end <= since:
             return jsonify([])
@@ -205,7 +215,7 @@ def public_telemetry():
         cache_key = ("date", date_str, tz_offset_min, uniform)
     else:
         try:
-            hours = min(max(int(hours_raw), 1), 168)
+            hours = min(max(int(hours_raw), 1), 8760)
         except ValueError:
             hours = 24
         window_end = now_naive
@@ -222,8 +232,11 @@ def public_telemetry():
 
     total_sec = max((window_end - since).total_seconds(), 1.0)
     if is_range:
-        # Increase resolution smoothly when zoomed in (down to 5s ESP32 native rate)
-        num_buckets = min(300, max(24, int(total_sec // 5)))
+        # Increase resolution smoothly when zoomed in (down to 5s ESP32 native rate) and allow wider buckets for multi-week views
+        if total_sec > 7 * 86400:
+            num_buckets = 360
+        else:
+            num_buckets = min(300, max(24, int(total_sec // 5)))
     elif date_str:
         num_buckets = min(288, max(24, int(total_sec // 300)))
     elif uniform:
