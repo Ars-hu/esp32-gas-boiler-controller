@@ -373,6 +373,8 @@
     Chart.defaults.font.family = "'Onest', -apple-system, BlinkMacSystemFont, sans-serif";
     let currentChartUrl = '/api/telemetry?hours=24&uniform=1';
     let zoomBaseRows = [];
+    let zoomOverviewRows = [];
+    let zoomOverviewLoaded = false;
     let zoomDetailRows = [];
     let zoomDetailStartMs = 0;
     let zoomDetailEndMs = 0;
@@ -382,6 +384,7 @@
     let zoomViewEndMs = Date.now();
     let isChartZoomed = false;
     let zoomFetchTimer = null;
+    let zoomLastFetchAt = 0;
     let zoomReqSeq = 0;
     let zoomRafPending = false;
     let zoomControlsBound = false;
@@ -431,7 +434,7 @@
       }
       const spanMs = Math.max(1, zoomViewEndMs - zoomViewStartMs);
       const hd = loading ? ' …' : (hasCoveringDetail(zoomViewStartMs, zoomViewEndMs, false) ? ' · HD' : '');
-      btn.textContent = `${formatSpanLabel(spanMs)}${hd} · 24ч`;
+      btn.textContent = `${formatSpanLabel(spanMs)}${hd} · к 24ч`;
       btn.classList.remove('hidden');
     }
 
@@ -473,6 +476,16 @@
       chart.data.datasets[2].data = gaps;
       chart.options.scales.x.ticks.maxTicksLimit = xMaxTicks;
       const validT = temps.filter(v => v !== null);
+      if (validT.length > 0) {
+        const minV = Math.min(...validT);
+        const maxV = Math.max(...validT);
+        const pad = Math.max(0.25, (maxV - minV) * 0.14);
+        chart.options.scales.y.min = Math.floor((minV - pad) * 10) / 10;
+        chart.options.scales.y.max = Math.ceil((maxV + pad) * 10) / 10;
+      } else {
+        delete chart.options.scales.y.min;
+        delete chart.options.scales.y.max;
+      }
       const rising = validT.length >= 2 && validT[validT.length - 1] >= validT[0];
       const anyOn = rows.length > 0 && rows[rows.length - 1].on;
       const accentHex = (rising || anyOn) ? '#6ee798' : '#f6c8cd';
@@ -483,15 +496,41 @@
       chart.update('none');
     }
 
+    function pickBestSourceRows(startMs, endMs) {
+      if (hasCoveringDetail(startMs, endMs, false)) return zoomDetailRows;
+      if (zoomBaseRows.length >= 2 && zoomBaseRows[0]._ms <= startMs && zoomBaseRows[zoomBaseRows.length - 1]._ms >= endMs) {
+        return zoomBaseRows;
+      }
+      if (zoomOverviewRows.length >= 2) return zoomOverviewRows;
+      return zoomBaseRows;
+    }
+
     function renderLocalZoomWindow() {
       if (!chart) return;
-      const src = hasCoveringDetail(zoomViewStartMs, zoomViewEndMs, false) ? zoomDetailRows : zoomBaseRows;
+      const src = pickBestSourceRows(zoomViewStartMs, zoomViewEndMs);
       if (!src.length) return;
       const sliced = sliceRowsByMs(src, zoomViewStartMs, zoomViewEndMs);
-      if (sliced.length >= 2) {
+      // Avoid stretching 2 coarse points diagonally across the whole chart while HD loads
+      if (sliced.length >= 6) {
         applyChartRows(sliced);
       }
       updateZoomBadge(false);
+    }
+
+    async function prefetchFullOverview() {
+      if (zoomOverviewLoaded || historyEndMs <= historyStartMs) return;
+      zoomOverviewLoaded = true;
+      const sIso = new Date(historyStartMs).toISOString();
+      const eIso = new Date(Math.max(historyEndMs, Date.now())).toISOString();
+      try {
+        const r = await fetch(`/api/telemetry?start=${encodeURIComponent(sIso)}&end=${encodeURIComponent(eIso)}&uniform=1`);
+        if (r.ok) {
+          const rows = stampRowsMs(await r.json());
+          if (rows.length >= 2) zoomOverviewRows = rows;
+        }
+      } catch (_) {
+        zoomOverviewLoaded = false;
+      }
     }
 
     function scheduleInstantZoomRender() {
@@ -536,37 +575,49 @@
       return [s, e];
     }
 
+    async function runZoomFetch() {
+      const reqId = ++zoomReqSeq;
+      zoomLastFetchAt = Date.now();
+      const maxEnd = Math.max(historyEndMs, Date.now());
+      const span = Math.max(1, zoomViewEndMs - zoomViewStartMs);
+      const pad = span * 0.35;
+      const reqStart = Math.max(historyStartMs, zoomViewStartMs - pad);
+      const reqEnd = Math.min(maxEnd, zoomViewEndMs + pad);
+      const sIso = new Date(reqStart).toISOString();
+      const eIso = new Date(reqEnd).toISOString();
+      const url = `/api/telemetry?start=${encodeURIComponent(sIso)}&end=${encodeURIComponent(eIso)}&uniform=1`;
+      try {
+        const r = await fetch(url);
+        if (!r.ok || reqId !== zoomReqSeq || !isChartZoomed) return;
+        const fetched = stampRowsMs(await r.json());
+        if (fetched.length >= 2 && reqId === zoomReqSeq && isChartZoomed) {
+          zoomDetailRows = fetched;
+          zoomDetailStartMs = reqStart;
+          zoomDetailEndMs = reqEnd;
+          const sliced = sliceRowsByMs(zoomDetailRows, zoomViewStartMs, zoomViewEndMs);
+          if (sliced.length >= 2) applyChartRows(sliced);
+          updateZoomBadge(false);
+        }
+      } catch (_) {
+        if (reqId === zoomReqSeq) updateZoomBadge(false);
+      }
+    }
+
     function scheduleZoomFetch() {
-      clearTimeout(zoomFetchTimer);
       if (hasCoveringDetail(zoomViewStartMs, zoomViewEndMs, true)) {
+        clearTimeout(zoomFetchTimer);
         updateZoomBadge(false);
         return;
       }
       updateZoomBadge(true);
-      const reqId = ++zoomReqSeq;
-      zoomFetchTimer = setTimeout(async () => {
-        const maxEnd = Math.max(historyEndMs, Date.now());
-        const span = Math.max(1, zoomViewEndMs - zoomViewStartMs);
-        const pad = span * 0.35;
-        const reqStart = Math.max(historyStartMs, zoomViewStartMs - pad);
-        const reqEnd = Math.min(maxEnd, zoomViewEndMs + pad);
-        const sIso = new Date(reqStart).toISOString();
-        const eIso = new Date(reqEnd).toISOString();
-        const url = `/api/telemetry?start=${encodeURIComponent(sIso)}&end=${encodeURIComponent(eIso)}&uniform=1`;
-        try {
-          const r = await fetch(url);
-          if (!r.ok || reqId !== zoomReqSeq || !isChartZoomed) return;
-          const fetched = stampRowsMs(await r.json());
-          if (fetched.length >= 2 && reqId === zoomReqSeq && isChartZoomed) {
-            zoomDetailRows = fetched;
-            zoomDetailStartMs = reqStart;
-            zoomDetailEndMs = reqEnd;
-            renderLocalZoomWindow();
-          }
-        } catch (_) {
-          if (reqId === zoomReqSeq) updateZoomBadge(false);
-        }
-      }, 120);
+      // Throttle (never starve) so continuous wheel spinning still updates every ~120ms
+      const elapsed = Date.now() - zoomLastFetchAt;
+      clearTimeout(zoomFetchTimer);
+      if (elapsed >= 120) {
+        runZoomFetch();
+      } else {
+        zoomFetchTimer = setTimeout(runZoomFetch, Math.max(40, 120 - elapsed));
+      }
     }
 
     function bindTempChartZoom() {
@@ -675,7 +726,10 @@
       document.getElementById('kpi-hyst').textContent = d.temp_min + ' – ' + d.temp_max + ' °C';
       if (d.earliest_seen) {
         const es = new Date(d.earliest_seen).getTime();
-        if (!isNaN(es)) historyStartMs = es;
+        if (!isNaN(es)) {
+          historyStartMs = es;
+          prefetchFullOverview();
+        }
       }
       historyEndMs = Date.now();
       updateModeSelector(d.manual_override);
